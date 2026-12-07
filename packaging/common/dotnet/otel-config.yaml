@@ -1,0 +1,119 @@
+# Copyright Dash0 Inc.
+# SPDX-License-Identifier: Apache-2.0
+
+## OpenTelemetry declarative configuration for the Dash0 .NET
+## auto-instrumentation package.
+## See: https://opentelemetry.io/docs/languages/sdk-configuration/declarative-configuration/
+##
+## The Dash0 distribution reads this file whenever OTEL_CONFIG_FILE is unset,
+## so it configures every injected .NET process by default. To use a copy
+## adapted to your needs instead, point OTEL_CONFIG_FILE at it in
+## /etc/opentelemetry/injector/default_env.conf.
+##
+## With a configuration file in effect, the SDK ignores all other OTEL_*
+## environment variables as direct configuration. The environment-variable
+## interpolations below deliberately keep consuming the variables the injector
+## injects, so default_env.conf remains the single source of endpoint and
+## credentials either way.
+##
+## Every interpolation carries a default so the file is valid as shipped; the
+## .NET SDK leaves a reference to an unset variable that has none as literal
+## text.
+##
+## DASH0_OTEL_COLLECTOR_BASE_URL applies while OTEL_EXPORTER_OTLP_ENDPOINT is
+## unset or empty: the distribution copies it into OTEL_EXPORTER_OTLP_ENDPOINT,
+## without a trailing slash, before this file is read.
+
+file_format: "1.0"
+
+# Troubleshooting switches. Under a configuration file .NET reads them from the
+# file alone, so they are interpolated to keep the variables working.
+fail_fast: ${OTEL_DOTNET_AUTO_FAIL_FAST_ENABLED:-false}
+flush_on_unhandled_exception: ${OTEL_DOTNET_AUTO_FLUSH_ON_UNHANDLEDEXCEPTION:-false}
+
+# The distribution's default without a configuration file. The order matters:
+# the composite extracts in order and the last valid context wins, so an
+# incoming X-Amzn-Trace-Id with a Parent takes precedence over traceparent.
+propagator:
+  # X-Ray comes last so its context wins when both headers carry a parent.
+  composite:
+    - tracecontext: {}
+    - baggage: {}
+    - xray: {}
+
+resource:
+  # Without a configuration file .NET runs every resource detector; with one,
+  # only those listed here. All of them are listed, so activating the file
+  # keeps host.*, os.*, process.* and container.id.
+  detection/development:
+    detectors:
+      - azureappservice: {}
+      - container: {}
+      - host: {}
+      - operatingsystem: {}
+      - process: {}
+      - processruntime: {}
+      # Without any other service.name, service.name from OTEL_SERVICE_NAME,
+      # which the SDK otherwise ignores under a file. Without OTEL_SERVICE_NAME,
+      # service.name and service.version from the entry assembly. Set
+      # DASH0_AUTOMATIC_SERVICE_NAME=false to turn that off; .NET's own
+      # fallback then still reports the entry assembly name, without
+      # service.version.
+      - dash0_service_name: {}
+  # attributes_list accepts the OTEL_RESOURCE_ATTRIBUTES wire format as-is, so
+  # resource attributes injected via default_env.conf keep applying. A
+  # service.name set here takes precedence over OTEL_SERVICE_NAME, unlike
+  # without a configuration file.
+  #
+  # There is no attributes entry pinning service.name to
+  # ${OTEL_SERVICE_NAME:-unknown_service}. Declared attributes outrank
+  # attributes_list, so such an entry would beat a service.name from
+  # OTEL_RESOURCE_ATTRIBUTES, and an unset OTEL_SERVICE_NAME would leave
+  # unknown_service for dash0_service_name to replace with the assembly name.
+  attributes_list: ${OTEL_RESOURCE_ATTRIBUTES:-}
+
+tracer_provider:
+  processors:
+    - batch:
+        exporter:
+          otlp_http:
+            # Unlike OTEL_EXPORTER_OTLP_ENDPOINT, declarative endpoints are
+            # full per-signal URLs. The path is appended as-is, so set
+            # OTEL_EXPORTER_OTLP_ENDPOINT without a trailing slash.
+            endpoint: ${OTEL_EXPORTER_OTLP_ENDPOINT:-http://localhost:4318}/v1/traces
+            # headers_list accepts the OTEL_EXPORTER_OTLP_HEADERS wire format
+            # (comma-separated, percent-encoded) as-is.
+            headers_list: ${OTEL_EXPORTER_OTLP_HEADERS:-}
+            compression: ${OTEL_EXPORTER_OTLP_COMPRESSION:-none}
+
+meter_provider:
+  readers:
+    - periodic:
+        interval: ${OTEL_METRIC_EXPORT_INTERVAL:-60000}
+        timeout: ${OTEL_METRIC_EXPORT_TIMEOUT:-30000}
+        exporter:
+          otlp_http:
+            endpoint: ${OTEL_EXPORTER_OTLP_ENDPOINT:-http://localhost:4318}/v1/metrics
+            headers_list: ${OTEL_EXPORTER_OTLP_HEADERS:-}
+            compression: ${OTEL_EXPORTER_OTLP_COMPRESSION:-none}
+
+logger_provider:
+  processors:
+    - batch:
+        exporter:
+          otlp_http:
+            endpoint: ${OTEL_EXPORTER_OTLP_ENDPOINT:-http://localhost:4318}/v1/logs
+            headers_list: ${OTEL_EXPORTER_OTLP_HEADERS:-}
+            compression: ${OTEL_EXPORTER_OTLP_COMPRESSION:-none}
+
+# Every instrumentation is enabled, as in environment-variable mode. Each
+# signal is decided on its own: listing any instrumentation under traces,
+# metrics or logs enables only the listed ones for that signal, and leaves the
+# other signals enabling all of theirs. For example, to trace only ASP.NET Core
+# and HttpClient:
+#
+# instrumentation/development:
+#   dotnet:
+#     traces:
+#       aspnetcore: {}
+#       httpclient: {}

@@ -1,0 +1,668 @@
+.\" Copyright Dash0 Inc.
+.\" SPDX-License-Identifier: Apache-2.0
+.TH OPENTELEMETRY-JAVA 8 "@DATE@" "dash0-java-autoinstrumentation @VERSION@" "System Administration"
+.SH NAME
+opentelemetry-java \- Dash0 OpenTelemetry auto-instrumentation for Java
+.SH DESCRIPTION
+The
+.B dash0-java-autoinstrumentation
+package installs the Dash0 distribution of the OpenTelemetry Java agent,
+together with the drop-in configuration that lets the OpenTelemetry injector
+load it into JVM processes.
+.PP
+It provides
+.BR opentelemetry-java-autoinstrumentation1 .
+Only one provider can be installed at a time.
+.PP
+Instrumentation is applied by the
+.BR opentelemetry-injector (8)
+package, which preloads a shared library that appends
+.BI -javaagent: /usr/lib/opentelemetry/java/opentelemetry-javaagent.jar
+to
+.B JAVA_TOOL_OPTIONS
+for processes it instruments. Installing this package alone instruments
+nothing; the injector is what activates it. Attaching the jar by hand with
+.B -javaagent:
+works too, and is the same agent.
+.SH FILES
+.TP
+.B /usr/lib/opentelemetry/java/opentelemetry-javaagent.jar
+The agent. The file name is upstream's, because this package replaces the
+upstream one and owns the same path, and because the drop-in names a single
+file rather than a directory to search.
+.TP
+.B /usr/lib/opentelemetry/java/dash0-resource-attributes.properties
+Resource attributes describing the package, read by the distribution from the
+directory holding the jar. Written by this package; a hand edit is replaced on
+upgrade.
+.TP
+.B /etc/opentelemetry/injector/conf.d/java.conf
+Tells the injector where the jar is. Managed by this package; put local
+overrides in a file that sorts later in byte order, such as
+.BR zz-local-java.conf .
+The value is a whole file name, not a prefix: the Python and Ruby keys end in
+.B _path_prefix
+and have
+.B /glibc
+appended, and this one does not.
+.TP
+.B /etc/opentelemetry/java/otel-config.yaml
+Declarative configuration, used when
+.B OTEL_CONFIG_FILE
+is unset. Managed by this package, and an edited copy is preserved across
+upgrades.
+.TP
+.B /etc/opentelemetry/injector/default_env.conf
+Environment applied to every instrumented process. Owned by the injector
+package, and where this package's configuration is set.
+.SH CONFIGURATION
+Set the configuration with environment variables in
+.BR default_env.conf .
+.PP
+Read this section together with
+.BR "DECLARATIVE CONFIGURATION" .
+This package ships
+.BR /etc/opentelemetry/java/otel-config.yaml ,
+and the distribution reads it whenever
+.B OTEL_CONFIG_FILE
+is unset or empty, so on a host that has not deleted that file the SDK takes its
+configuration from it rather than from these variables. The shipped file
+interpolates
+.B OTEL_EXPORTER_OTLP_ENDPOINT
+and
+.BR OTEL_EXPORTER_OTLP_HEADERS ,
+it lists the
+.B service
+detector, which reads
+.BR OTEL_SERVICE_NAME ,
+and the distribution's customizer honours
+.BR DASH0_DISABLE ,
+so those four keep working.
+.B DASH0_OTEL_COLLECTOR_BASE_URL
+keeps working too: see its entry below.
+.PP
+The injector forwards only variables whose names carry an allowed prefix,
+fixed when the injector was compiled. The
+.B dash0-injector
+package allows
+.B OTEL_
+and
+.BR DASH0_ ;
+upstream's
+.B opentelemetry-injector
+allows only
+.BR OTEL_ .
+.TP
+.B OTEL_EXPORTER_OTLP_ENDPOINT
+Where telemetry is sent. The SDK reads it itself, so this package needs no
+bridge from an
+.B OTEL_
+name to a
+.B DASH0_
+one, and either injector forwards it.
+.TP
+.B OTEL_EXPORTER_OTLP_HEADERS
+Comma-separated headers, used for the Dash0 authorization token and dataset.
+.TP
+.B OTEL_SERVICE_NAME
+Service name reported for the process.
+.TP
+.B DASH0_OTEL_COLLECTOR_BASE_URL
+Sets the OTLP endpoint when nothing else has. The distribution strips a
+trailing slash. One
+.B default_env.conf
+sets this name for a whole host, and a host-wide default does not override a
+setting made on one workload, so
+.B OTEL_EXPORTER_OTLP_ENDPOINT
+wins over it. The distribution sees that endpoint and leaves the base URL
+unapplied, for every signal.
+.IP
+With
+.B OTEL_EXPORTER_OTLP_ENDPOINT
+unset, the shipped
+.B otel-config.yaml
+resolves every endpoint to the specification default,
+.B http://localhost:4318
+plus the signal path. The distribution treats an endpoint equal to that default
+as one the file left unset and applies the base URL to it, logging the
+replacement at INFO. An endpoint that differs from the default in any way,
+including a trailing slash or another port, is kept. A host that runs a
+collector beside the JVM on the default port while the base URL points
+elsewhere therefore exports to the base URL; set
+.B OTEL_EXPORTER_OTLP_ENDPOINT
+on that workload to keep the local collector.
+.IP
+A signal-specific name such as
+.B OTEL_EXPORTER_OTLP_TRACES_ENDPOINT
+is no override for the base URL. A default install ignores it, since the shipped
+.B otel-config.yaml
+interpolates the base name alone. With that file deleted, it is not an
+equivalent override: the distribution does not read it, so the base URL is
+still applied, and the SDK then sends that one signal to the signal-specific
+endpoint while the other two go to the base URL. Setting the traces endpoint
+alone therefore splits the export rather than redirecting it.
+.TP
+.B DASH0_DISABLE
+Set to
+.B true
+to leave processes uninstrumented without uninstalling anything. The
+distribution trims the value and compares it case-insensitively. Every other
+value, including
+.BR 1 ,
+.B yes
+and
+.BR on ,
+leaves the distribution enabled. It overrides
+.BR OTEL_SDK_DISABLED ,
+so no other setting can cancel it. The agent still attaches and still
+instruments. The SDK it hands those instrumentations to is a no-op.
+.B OTEL_JAVAAGENT_ENABLED=false
+is the heavier alternative, which stops the agent from attaching at all.
+.SH DECLARATIVE CONFIGURATION
+This package ships
+.BR /etc/opentelemetry/java/otel-config.yaml ,
+at the path upstream's
+.B opentelemetry-java-autoinstrumentation
+uses. When
+.B OTEL_CONFIG_FILE
+is unset or empty, the distribution reads this file if it exists, so it
+configures every injected JVM by default. To use a copy adapted to your needs
+instead, set
+.B OTEL_CONFIG_FILE
+to its path in
+.BR default_env.conf .
+.PP
+.B OTEL_SDK_DISABLED=true
+stops the distribution loading the shipped file at all, so such a host runs the
+environment path with the SDK disabled. It has no effect when
+.B OTEL_CONFIG_FILE
+names a file, since the SDK reads no
+.B OTEL_
+variable of its own in that mode;
+.B DASH0_DISABLE
+is the switch that works there.
+.PP
+.B OTEL_CONFIG_FILE
+in
+.B default_env.conf
+reaches every process the injector instruments, whatever its language. On a host
+that also runs the Dash0 .NET, Node.js, Python or Ruby package, set it in the
+systemd unit or the wrapper that starts the JVM instead. Those four
+distributions read their own
+.B /etc/opentelemetry/<language>/otel-config.yaml
+only while
+.B OTEL_CONFIG_FILE
+is unset, as this one does, so a host-wide setting hands them the Java file.
+The Java file names
+.BR jar ,
+.B manifest
+and
+.BR spring ,
+which no SDK but the Java one registers, and the four SDKs then part company. A
+Node.js or Python process fails to configure its SDK on the first name it cannot
+resolve; its entry point catches that and writes one warning line to stderr, so
+the application still starts and serves traffic while exporting nothing at all.
+A Ruby process logs
+.B "Config: unknown resource detector"
+once per unknown name, configures itself anyway and keeps exporting, having lost
+.BR telemetry.distro.* ,
+.B k8s.pod.uid
+and the derived service name, so its telemetry arrives under
+.BR unknown_service .
+A .NET process skips each name it cannot resolve with an
+.B "Ignoring unknown resource detector"
+warning in its agent log and keeps exporting too, and since a .NET SDK under a
+file runs only the detectors that file lists, it loses
+.BR azureappservice ,
+.B operatingsystem
+and
+.BR processruntime ,
+which the Java file does not name.
+.PP
+Write no
+.B dash0_
+detector into a copy of that file. The Python, Ruby and Node.js packages here
+ship a file naming their own detectors, with entries such as
+.BR "- dash0_distribution: {}" ,
+and the Java distribution has none: it contributes
+.B telemetry.distro.*
+and
+.B dash0.package.*
+through
+.B resource.attributes
+and registers no component provider under any
+.B dash0_
+name. A detector name the component loader cannot resolve is not ignored. The
+SDK fails to build, the agent logs
+.BR "OpenTelemetry Javaagent failed to start" ,
+and the JVM then runs with no instrumentation, exports nothing and exits zero.
+.PP
+With a configuration file in effect the SDK reads no
+.B OTEL_
+variable of its own. The shipped file interpolates
+.BR OTEL_EXPORTER_OTLP_ENDPOINT ,
+.BR OTEL_EXPORTER_OTLP_HEADERS ,
+.BR OTEL_EXPORTER_OTLP_COMPRESSION ,
+.BR OTEL_RESOURCE_ATTRIBUTES ,
+.B OTEL_METRIC_EXPORT_INTERVAL
+and
+.BR OTEL_METRIC_EXPORT_TIMEOUT ,
+and lists the
+.B service
+detector, which reads
+.BR OTEL_SERVICE_NAME .
+Signal paths are appended to the endpoint as-is, so set it without a trailing
+slash.
+.PP
+.B OTEL_SERVICE_NAME
+loses to a
+.B service.name
+in
+.BR OTEL_RESOURCE_ATTRIBUTES ,
+which is the reverse of the precedence without a file.
+.B ResourceFactory
+applies
+.B attributes_list
+after every detector, so the attribute overwrites what the
+.B service
+detector read. A host that sets both reports one name under the shipped file
+and the other with the file deleted.
+.PP
+Write the two metric export variables as a bare number of milliseconds while
+the file is in effect. Without a file the SDK parses them as durations and takes
+a unit suffix, so
+.B OTEL_METRIC_EXPORT_INTERVAL=30s
+works; the file substitutes the value into
+.BR meter_provider.readers[0].interval ,
+which the schema types as an integer, so
+.B 30s
+makes the SDK reject the whole file. The agent then logs
+.B Unable to parse configuration input stream
+under
+.BR "OpenTelemetry Javaagent failed to start" ,
+and the JVM runs with no instrumentation and exits zero, losing traces and logs
+along with the metrics.
+.PP
+.BR OTEL_PROPAGATORS ,
+.BR OTEL_BSP_* ,
+.B OTEL_BLRP_*
+and
+.B OTEL_EXPORTER_OTLP_TIMEOUT
+do not apply. Neither do
+.B OTEL_INSTRUMENTATION_*
+and its
+.B otel.instrumentation.*
+system property spelling, so an instrumentation turned off that way runs anyway
+under the shipped file, which turns one off with a
+.B disabled
+entry under
+.B distribution.javaagent.instrumentation
+and the lot off with
+.B default_enabled: false
+in the same place, while a per-instrumentation setting that is not an enablement
+switch, such as an MDC attribute selector, goes under
+.B instrumentation/development.java
+instead, where that node takes one key per language, so the
+.B java
+level is what makes the setting reach the agent and without it the key is read
+as another language's and ignored, with nothing logged, and within it each
+hyphen of the property name becomes an underscore and an
+.B experimental.
+segment becomes a
+.B /development
+suffix on the node it qualifies;
+the distribution's
+.B otel.semconv-stability.opt-in
+default of
+.BR database,code,rpc,messaging ,
+which the distribution sets with
+.B System.setProperty
+from an
+.B AutoConfigurationCustomizerProvider
+that a declaratively configured SDK never loads, so a JVM running the shipped
+file reports the superseded attribute names for those four domains, while
+.B OTEL_SEMCONV_STABILITY_OPT_IN
+set on the workload still applies and the file expresses the same choice as
+.BR instrumentation/development.general.stability_opt_in_list ,
+where
+.B general
+is a sibling of the
+.B java
+key named above and the two leading levels are as necessary here as they are
+there;
+.BR OTEL_TRACES_EXPORTER ,
+.B OTEL_METRICS_EXPORTER
+and
+.BR OTEL_LOGS_EXPORTER ,
+since the file declares a provider for every signal;
+.BR OTEL_EXPORTER_OTLP_PROTOCOL ,
+since the file declares
+.B otlp_http
+for every signal, so a host set to
+.B grpc
+with an endpoint on port 4317 posts HTTP at a gRPC listener and loses
+everything; the per-signal endpoint variables such as
+.BR OTEL_EXPORTER_OTLP_TRACES_ENDPOINT ,
+since only the base endpoint is interpolated; and
+.B OTEL_TRACES_SAMPLER
+with
+.BR OTEL_TRACES_SAMPLER_ARG ,
+since the file pins the sampler, so a workload sampled at a ratio starts
+exporting every span. Each is replaced by editing the file.
+.PP
+The file declares
+.BR tracecontext ,
+.B baggage
+and
+.B xray
+as the propagators, in that order, which is what the distribution defaults to.
+Deleting the list does not drop the three:
+.B Dash0DeclarativeConfigurationCustomizerProvider
+writes the same names into
+.B propagator.composite_list
+when the file declares neither a
+.B composite
+nor a non-blank
+.BR composite_list .
+The composite extracts in order and the last propagator that finds a valid
+context wins, so a request carrying both a
+.B traceparent
+and an
+.B X-Amzn-Trace-Id
+with a
+.B Parent
+continues the X-Ray trace. An
+.B X-Amzn-Trace-Id
+without a
+.BR Parent ,
+which an AWS load balancer adds to a request that arrived without one, is
+rejected by the X-Ray extractor, and the
+.B traceparent
+context is kept. On the way out every propagator injects, so outgoing requests
+carry both headers. The name
+.B xray
+resolves to
+.BR AwsXrayComponentProvider ,
+which the agent jar carries.
+.PP
+The file also declares the
+.B always_on
+sampler the distribution defaults to. Deleting the node is not a way back to a
+sampling ratio, since
+.B Dash0DeclarativeConfigurationCustomizerProvider
+writes
+.B always_on
+into a file that declares no sampler, and the SDK's own fallback behind that is
+.B parent_based
+with an
+.B always_on
+root; name the sampler you want instead.
+.PP
+.B tracer_provider.processors
+lists
+.B thread_details
+before
+.BR batch .
+The agent adds that processor itself on the environment path, through an
+.BR AutoConfigurationCustomizerProvider ,
+which a declaratively configured SDK never consults, so without the entry every
+span loses
+.B thread.name
+and
+.B thread.id
+and nothing is logged. The Dash0 customizer does not bring it back either.
+.PP
+The file lists the
+.BR host ,
+.BR process ,
+.BR jar ,
+.BR manifest ,
+.BR spring ,
+.B service
+and
+.B container
+resource detectors. The SDK gives a file that lists no detector none, and
+.B Dash0DeclarativeConfigurationCustomizerProvider
+then inserts
+.BR host ,
+.B process
+and
+.B service
+ahead of whatever the file does list, each one only when the file does not
+already name it. So
+.BR jar ,
+.BR manifest ,
+.B spring
+and
+.B container
+arrive only because they are named, and
+.BR host ,
+.B process
+and
+.B service
+arrive either way. One attribute is new under a configuration file:
+.B host.id
+is the content of
+.BR /etc/machine-id ,
+the environment path keeps the
+.B host-id
+provider group off by default, and the
+.B host
+detector here contributes it unconditionally. Put
+.B host.id
+in
+.B detection/development.attributes.excluded
+to keep it off.
+.PP
+.BR jar ,
+.B manifest
+and
+.B spring
+keep a JVM that sets no
+.B OTEL_SERVICE_NAME
+on the name it has without a configuration file: the jar file name for
+.BR "java -jar" ,
+the jar manifest, the Spring Boot application name. Drop them and every such JVM
+reports
+.BR unknown_service:java .
+They are listed before
+.B service
+on purpose: a later detector overwrites an earlier one, so with
+.B jar
+after
+.B service
+the jar name would win over an explicit
+.BR OTEL_SERVICE_NAME .
+.PP
+Without a configuration file,
+.BR DASH0_DISABLE ,
+the
+.B telemetry.distro.*
+attributes and the
+.B dash0.package.*
+attributes arrive through
+.B ResourceProvider
+and
+.BR AutoConfigurationCustomizerProvider .
+A declaratively configured SDK consults neither. All three arrive instead
+through
+.BR Dash0DeclarativeConfigurationCustomizerProvider ,
+which the jar registers under the SDK's
+.BR DeclarativeConfigurationCustomizerProvider .
+.PP
+Upstream registers a second customizer under the same interface,
+.BR ResourceCustomizerProvider ,
+which inserts the detector named
+.B opentelemetry_javaagent_distribution
+into every parsed model whatever the file lists, and that detector reports
+.B telemetry.distro.name=opentelemetry-javaagent
+with the agent jar's own
+.BR Implementation-Version .
+The Dash0 customizer overwrites both through
+.BR resource.attributes ,
+so a declaratively configured JVM reports
+.B dash0-java
+and the distribution version.
+.PP
+The distribution also applies
+.B DASH0_OTEL_COLLECTOR_BASE_URL
+under a configuration file, to each OTLP exporter that declares no endpoint or
+the specification default for its signal and protocol, unless
+.B OTEL_EXPORTER_OTLP_ENDPOINT
+is set.
+.PP
+The agent logs that
+.B file_format
+.B 1.0
+does not match the
+.B 1.2
+it expects. Declaring
+.B 1.2
+is not a fix, because the file upstream's own Java package ships declares
+.B 1.0
+as well.
+.PP
+Upstream's
+.B opentelemetry-java-autoinstrumentation
+ships the same path as a configuration file, so installing this package over it
+has a file to dispose of. An unedited upstream file is replaced by the shipped
+one. An edited one stays, and the shipped file lands beside it as
+.B otel-config.yaml.dpkg-dist
+on
+.B dpkg
+or
+.B otel-config.yaml.rpmnew
+on
+.BR rpm .
+The
+.B dpkg
+prompt belongs to dpkg and not to debconf, so
+.B DEBIAN_FRONTEND=noninteractive
+does not answer it and an unattended
+.B apt-get install
+fails with
+.BR "end of file on stdin at conffile prompt" ,
+leaving the package half-configured. Pass
+.B -o Dpkg::Options::=--force-confold
+to keep the edited file or
+.B --force-confnew
+to take the shipped one. Keeping the edited upstream file, which the prompt
+defaults to, which
+.B --force-confold
+forces and which
+.B rpm
+does unasked, leaves upstream's file at the path and the shipped one at
+.B otel-config.yaml.dpkg-dist
+or
+.BR otel-config.yaml.rpmnew .
+Taking the shipped file with
+.B --force-confnew
+leaves the shipped one at the path and the edited upstream one at
+.BR otel-config.yaml.dpkg-old .
+Whichever file ends up at the path is read on the next JVM start, with no
+variable set, so do the merge straight away. Look for whichever of
+.BR .dpkg-dist ,
+.B .dpkg-old
+and
+.B .rpmnew
+is there, and merge your edits into the shipped file.
+.PP
+Leaving upstream's file at the path does not cost everything it omits. The
+distribution's customizer writes
+.BR tracecontext ,
+.B baggage
+and
+.B xray
+into a file that declares no propagator, and inserts the
+.BR host ,
+.B process
+and
+.B service
+detectors into one that names none of them. What stays lost is
+.BR container.id ,
+the
+.BR jar ,
+.B manifest
+and
+.B spring
+service-name detectors and the
+.B thread_details
+span processor. Three of the six variables the shipped file interpolates stop
+applying too: upstream's file declares no
+.B compression
+on any exporter and no
+.B interval
+or
+.B timeout
+on its metric reader, so nothing reads
+.BR OTEL_EXPORTER_OTLP_COMPRESSION ,
+.B OTEL_METRIC_EXPORT_INTERVAL
+or
+.BR OTEL_METRIC_EXPORT_TIMEOUT ,
+and the reader takes the SDK defaults of 60000 ms and 30000 ms. Upstream's file
+also pins
+.B service.name
+to
+.B ${OTEL_SERVICE_NAME:-unknown_service}
+in
+.BR resource.attributes ,
+which
+.B ResourceFactory
+applies after every detector, so that value wins over anything a detector found.
+.PP
+Removing this package leaves an edited file behind. On
+.B dpkg
+it survives remove and reinstall with no prompt, since dpkg asks only when the
+file a package ships differs from the one recorded for the version on disk; a
+later version that does change the file raises the prompt described above,
+whose default answer keeps the edit. On
+.B rpm
+it is renamed to
+.BR otel-config.yaml.rpmsave ,
+and installing the package again writes the shipped file beside it silently.
+.SH RESOURCE ATTRIBUTES
+Every instrumented process reports the package it came from, so you can
+correlate telemetry with a package upgrade:
+.TP
+.B dash0.package.name
+.BR dash0-java-autoinstrumentation .
+.TP
+.B dash0.package.version
+The installed package version, packaging revision included.
+.PP
+Both come from
+.B dash0-resource-attributes.properties
+beside the jar, and both lose to anything else that sets the same key: the
+provider that reads them declares the lowest possible order, so an upstream
+detector or a value in
+.B OTEL_RESOURCE_ATTRIBUTES
+wins. A value an operator sets on the workload therefore overrides the one this
+package wrote at build time.
+.PP
+The distribution also reports
+.B telemetry.distro.name
+as
+.B dash0-java
+and
+.B telemetry.distro.version
+as the distribution version, in place of the upstream agent's own values.
+.PP
+All of that describes a JVM with no configuration file in effect. Under a
+configuration file the three attributes arrive through
+.BR Dash0DeclarativeConfigurationCustomizerProvider ,
+described under
+.BR "DECLARATIVE CONFIGURATION" .
+.SH VERSIONING
+The package version is the version of the bundled distribution followed by a
+packaging revision:
+.B 0.3.0-1
+is the first package built from distribution 0.3.0. On RPM distributions the
+revision is the
+.B Release
+field. The upstream OpenTelemetry Java agent version inside the distribution is
+a third, separate number, recorded in the jar manifest as
+.BR Implementation-Version .
+.SH SEE ALSO
+.BR opentelemetry-injector (8)
+.PP
+https://github.com/dash0hq/opentelemetry-java-distribution

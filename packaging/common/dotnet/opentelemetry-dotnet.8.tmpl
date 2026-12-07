@@ -1,0 +1,240 @@
+.\" Copyright Dash0 Inc.
+.\" SPDX-License-Identifier: Apache-2.0
+.TH OPENTELEMETRY-DOTNET 8 "@DATE@" "dash0-dotnet-autoinstrumentation @VERSION@" "System Administration"
+.SH NAME
+opentelemetry-dotnet \- Dash0 OpenTelemetry auto-instrumentation for .NET
+.SH DESCRIPTION
+The
+.B dash0-dotnet-autoinstrumentation
+package installs the Dash0 distribution of the OpenTelemetry .NET
+auto-instrumentation, together with the drop-in configuration that lets the
+OpenTelemetry injector attach it to .NET processes.
+.PP
+It provides
+.BR opentelemetry-dotnet-autoinstrumentation1 ,
+the same virtual package the upstream .NET auto-instrumentation provides, and
+replaces that package. Only one provider can be installed at a time.
+.PP
+Instrumentation is applied by the
+.BR opentelemetry-injector (8)
+package, which preloads a shared library that sets the CoreCLR profiler
+variables
+.RB ( CORECLR_ENABLE_PROFILING ,
+.BR CORECLR_PROFILER ,
+.BR CORECLR_PROFILER_PATH ,
+.BR DOTNET_STARTUP_HOOKS ,
+.BR OTEL_DOTNET_AUTO_HOME )
+for processes it instruments. Installing this package alone instruments
+nothing; the injector is what activates it.
+.SH FILES
+.TP
+.B /usr/lib/opentelemetry/dotnet/glibc/
+The tracer home: managed assemblies under
+.BR net/ ,
+the native CoreCLR profiler under
+.BR linux-x64/ " or " linux-arm64/ .
+The injector appends
+.B /glibc
+to the prefix in
+.BR dotnet.conf ,
+so it loads the tree from
+.BR /usr/lib/opentelemetry/dotnet/glibc .
+.TP
+.B /etc/opentelemetry/injector/conf.d/dotnet.conf
+Tells the injector where the tree lives and which .NET versions to instrument.
+Managed by this package; put local overrides in a file that sorts later, such
+as
+.BR zz-local-dotnet.conf .
+.TP
+.B /etc/opentelemetry/dotnet/otel-config.yaml
+Declarative configuration, used when
+.B OTEL_CONFIG_FILE
+is unset. Managed by this package, and an edited copy is preserved across
+upgrades.
+.TP
+.B /etc/opentelemetry/injector/default_env.conf
+Environment applied to every instrumented process. Owned by the injector
+package, and where this package's configuration is set.
+.SH MINIMUM .NET VERSION
+Before injecting, the injector reads the application's
+.B .runtimeconfig.json
+and skips any process whose target framework is older than the configured
+minimum major version. The injector's own default is 8.
+.PP
+This package's drop-in sets
+.B dotnet_auto_instrumentation_minimum_dotnet_major_version
+to
+.BR 6 ,
+because the Dash0 distribution ships managed assemblies for net6.0 through
+net10.0. Without it, .NET 6 and .NET 7 processes would run uninstrumented and
+say so only at info level.
+.PP
+Raise it in a later-sorting
+.B conf.d
+file to instrument fewer runtimes; lowering it below 6 instruments processes
+the distribution carries no assemblies for.
+.SH CONFIGURATION
+Configuration is by environment variable, set in
+.BR default_env.conf .
+The injector forwards only variables whose names carry an allowed prefix, fixed
+when the injector was compiled. The
+.BR OTEL_ -prefixed
+variables work under the
+.B dash0-injector
+package and under upstream's
+.B opentelemetry-injector
+alike; the
+.BR DASH0_ -prefixed
+ones reach the process only through
+.BR dash0-injector .
+.TP
+.B OTEL_EXPORTER_OTLP_ENDPOINT
+Where telemetry is sent, for example
+.BR https://ingress.eu-west-1.aws.dash0.com .
+.TP
+.B DASH0_OTEL_COLLECTOR_BASE_URL
+The endpoint when
+.B OTEL_EXPORTER_OTLP_ENDPOINT
+is unset or empty, as in the other Dash0 distributions. The distribution
+removes a trailing slash and copies it into
+.B OTEL_EXPORTER_OTLP_ENDPOINT
+before any configuration is read, so it also applies under a configuration
+file. The upstream .NET package does not read it.
+.TP
+.B OTEL_EXPORTER_OTLP_HEADERS
+Comma-separated headers, used for the Dash0 authorization token and dataset.
+Parsed as baggage, so the space in
+.B Bearer <token>
+must be written
+.BR %20 .
+.TP
+.B OTEL_SERVICE_NAME
+Service name reported for the process. Under the shipped configuration file it
+is read by the
+.B dash0_service_name
+detector, and a
+.B service.name
+in
+.B OTEL_RESOURCE_ATTRIBUTES
+takes precedence over it; without a file the order is reversed. Without either,
+the process reports the name of its entry assembly and, as
+.BR service.version ,
+the assembly's version.
+.TP
+.B DASH0_AUTOMATIC_SERVICE_NAME
+Set to
+.B false
+to stop reporting the entry assembly's version as
+.BR service.version .
+The entry assembly name still applies, as .NET's own fallback.
+.TP
+.B OTEL_CONFIG_FILE
+Path to an OpenTelemetry declarative configuration file. When unset,
+.B /etc/opentelemetry/dotnet/otel-config.yaml
+is used if it exists. The file configures the SDK, and other
+.B OTEL_
+variables apply only where the file references them.
+.TP
+.B OTEL_DOTNET_AUTO_LOG_DIRECTORY
+Where the profiler writes its own diagnostic logs, which is the first place to
+look when a process starts but exports nothing.
+.TP
+.B DASH0_DISABLE
+Set to
+.B true
+to leave processes uninstrumented without uninstalling the package.
+.PP
+This package ships
+.BR /etc/opentelemetry/dotnet/otel-config.yaml ,
+which the distribution reads whenever
+.B OTEL_CONFIG_FILE
+is unset. Unlike upstream .NET, no
+.B OTEL_EXPERIMENTAL_FILE_BASED_CONFIGURATION_ENABLED
+is needed, though setting it to anything other than
+.B true
+turns the file off. The file interpolates the endpoint, headers and resource
+attributes from the variables above, so
+.B default_env.conf
+stays the single place to set them. Every instrumentation stays enabled until
+the file lists some for a signal, which then enables only the listed ones for
+that signal.
+.PP
+The shipped file declares
+.BR tracecontext ,
+.B baggage
+and
+.B xray
+as the propagators, in that order, which is what the distribution defaults to.
+The composite extracts in order, and the last propagator that finds a valid
+context wins. With
+.B xray
+last, a request carrying both a
+.B traceparent
+and an
+.B X-Amzn-Trace-Id
+with a
+.B Parent
+continues the X-Ray trace. An
+.B X-Amzn-Trace-Id
+without a
+.BR Parent ,
+which an AWS load balancer adds to a request that arrived without one, is
+rejected by the X-Ray extractor, and the
+.B traceparent
+context is kept. On the way out, every propagator injects, so outgoing requests
+carry both headers. The
+.B xray
+name resolves to the AWS X-Ray propagator from
+.BR OpenTelemetry.Extensions.AWS ,
+which the package ships.
+.B OTEL_PROPAGATORS
+does not apply while a configuration file is in effect; remove
+.B xray
+from the file's
+.B propagator
+list to turn X-Ray propagation off.
+.PP
+Besides the .NET resource detectors, the shipped file lists
+.BR dash0_service_name ,
+which only the Dash0 distribution provides. Without any other
+.BR service.name ,
+it sets
+.B service.name
+from
+.BR OTEL_SERVICE_NAME ,
+which the SDK otherwise ignores under a file, or without it
+.B service.name
+and
+.B service.version
+from the entry assembly. A configuration file of your own has to list
+.B "\- dash0_service_name: {}"
+to keep
+.B OTEL_SERVICE_NAME
+working.
+.SH RESOURCE ATTRIBUTES
+Every instrumented process reports the package it came from, so telemetry can
+be correlated with a package upgrade:
+.TP
+.B dash0.package.name
+.BR dash0-dotnet-autoinstrumentation .
+.TP
+.B dash0.package.version
+The installed package version, packaging revision included.
+.PP
+Both are read at startup from
+.BR /usr/lib/opentelemetry/dotnet/glibc/dash0-resource-attributes.txt ,
+which this package writes. They take precedence over the same keys in
+.BR OTEL_RESOURCE_ATTRIBUTES .
+.SH VERSIONING
+The package version is the version of the bundled distribution followed by a
+packaging revision:
+.B 1.0.0-1
+is the first package built from distribution 1.0.0. On RPM distributions the
+revision is the
+.B Release
+field.
+.SH SEE ALSO
+.BR opentelemetry-injector (8),
+.BR dotnet (1)
+.PP
+https://github.com/dash0hq/opentelemetry-dotnet-distribution

@@ -1,0 +1,88 @@
+# Copyright Dash0 Inc.
+# SPDX-License-Identifier: Apache-2.0
+
+## OpenTelemetry declarative configuration for the Dash0 Ruby
+## auto-instrumentation package.
+## See: https://opentelemetry.io/docs/languages/sdk-configuration/declarative-configuration/
+##
+## The Dash0 distribution reads this file whenever OTEL_CONFIG_FILE is unset,
+## so it configures every injected Ruby process by default. To use a copy
+## adapted to your needs instead, point OTEL_CONFIG_FILE at it in
+## /etc/opentelemetry/injector/default_env.conf.
+##
+## It lists the Dash0 distribution's resource detectors (dash0_*), which only
+## the Dash0 distribution knows.
+##
+## With a configuration file in effect, the SDK ignores all other OTEL_*
+## environment variables as direct configuration. The environment-variable
+## interpolations below deliberately keep consuming the variables the injector
+## injects, so default_env.conf remains the single source of endpoint and
+## credentials either way.
+##
+## Every interpolation carries a default so the file is valid as shipped.
+
+file_format: "1.0"
+
+# The distribution's default without a configuration file. The order matters:
+# the composite extracts in order and the last valid context wins, so an
+# incoming X-Amzn-Trace-Id with a Parent takes precedence over traceparent.
+propagator:
+  # X-Ray comes last so its context wins when both headers carry a parent.
+  composite:
+    - tracecontext: {}
+    - baggage: {}
+    - xray: {}
+
+resource:
+  # Process and SDK attributes are always included; the Ruby SDK has no
+  # host, process or service detectors to list.
+  detection/development:
+    detectors:
+      # container.id, read from the cgroup file.
+      - container: {}
+      # telemetry.distro.name and telemetry.distro.version.
+      - dash0_distribution: {}
+      # service.name from OTEL_SERVICE_NAME, or without it one derived from the
+      # application rather than unknown_service. Set
+      # DASH0_AUTOMATIC_SERVICE_NAME=false to turn off the derived name.
+      - dash0_service_name: {}
+      # k8s.pod.uid, when running in Kubernetes.
+      - dash0_kubernetes: {}
+  # attributes_list accepts the OTEL_RESOURCE_ATTRIBUTES wire format as-is, so
+  # resource attributes injected via default_env.conf keep applying, service.name
+  # included. This is also how the dash0.package.* attributes that this
+  # package's entry file adds reach the resource. A service.name set here takes
+  # precedence over OTEL_SERVICE_NAME, unlike without a configuration file.
+  attributes_list: ${OTEL_RESOURCE_ATTRIBUTES:-}
+
+tracer_provider:
+  processors:
+    - batch:
+        exporter:
+          otlp_http:
+            # Unlike OTEL_EXPORTER_OTLP_ENDPOINT, declarative endpoints are
+            # full per-signal URLs. The path is appended as-is, so set
+            # OTEL_EXPORTER_OTLP_ENDPOINT without a trailing slash.
+            endpoint: ${OTEL_EXPORTER_OTLP_ENDPOINT:-http://localhost:4318}/v1/traces
+            # headers_list accepts the OTEL_EXPORTER_OTLP_HEADERS wire format
+            # (comma-separated, percent-encoded) as-is.
+            headers_list: ${OTEL_EXPORTER_OTLP_HEADERS:-}
+            compression: ${OTEL_EXPORTER_OTLP_COMPRESSION:-none}
+
+meter_provider:
+  readers:
+    - periodic:
+        exporter:
+          otlp_http:
+            endpoint: ${OTEL_EXPORTER_OTLP_ENDPOINT:-http://localhost:4318}/v1/metrics
+            headers_list: ${OTEL_EXPORTER_OTLP_HEADERS:-}
+            compression: ${OTEL_EXPORTER_OTLP_COMPRESSION:-none}
+
+logger_provider:
+  processors:
+    - batch:
+        exporter:
+          otlp_http:
+            endpoint: ${OTEL_EXPORTER_OTLP_ENDPOINT:-http://localhost:4318}/v1/logs
+            headers_list: ${OTEL_EXPORTER_OTLP_HEADERS:-}
+            compression: ${OTEL_EXPORTER_OTLP_COMPRESSION:-none}

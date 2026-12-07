@@ -1,0 +1,30 @@
+# Copyright Dash0 Inc.
+# SPDX-License-Identifier: Apache-2.0
+
+# End-to-end image for dash0-opentelemetry on dnf. Configures the local
+# repository as the only Dash0 source, in the form the published dash0.repo
+# uses, and installs dash0-opentelemetry by name with dnf's default settings, so
+# weak dependencies are installed the way they are on a customer host. With
+# SKIP_WEAK_DEPS=true it passes --setopt=install_weak_deps=False instead.
+#
+# The local repository is unsigned, so gpgcheck is off where the published
+# definition turns it on. Signature checks are covered by
+# repo/verify-signing.sh.
+
+ARG BASE_IMAGE=fedora:41
+FROM ${BASE_IMAGE}
+
+ARG ARCH=amd64
+ARG SKIP_WEAK_DEPS=false
+
+COPY build/local-repo/rpm /local-repo
+RUN printf '[dash0-local]\nname=Dash0 Local\nbaseurl=file:///local-repo/packages\nenabled=1\ngpgcheck=0\n' \
+    > /etc/yum.repos.d/dash0-local.repo
+
+RUN if [ "$SKIP_WEAK_DEPS" = true ]; then \
+      dnf install -y --setopt=install_weak_deps=False dash0-opentelemetry; \
+    else \
+      dnf install -y dash0-opentelemetry; \
+    fi && dnf clean all
+
+CMD ["sleep", "infinity"]

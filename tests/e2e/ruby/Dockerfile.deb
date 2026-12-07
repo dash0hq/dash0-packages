@@ -1,0 +1,66 @@
+# Copyright Dash0 Inc.
+# SPDX-License-Identifier: Apache-2.0
+
+# End-to-end image for the Dash0 Ruby DEB packages. Installs the injector and
+# the Ruby agent from a local APT repository built out of build/packages, then
+# runs a plain HTTP server that knows nothing about OpenTelemetry. The Go test
+# drives traffic and asserts on what reaches the sink, so what is verified is the
+# real injector-activated path and not a hand-set RUBYOPT.
+#
+# BASE_IMAGE is a build arg so the same Dockerfile covers several apt-based
+# images. The OTLP endpoint and the per-test test.id come from the sink at run
+# time, as container environment, which the shipped otel-config.yaml reads by
+# substitution. With REMOVE_CONFIG_FILE=true the file is deleted after install,
+# so the distribution configures itself from the environment, which exercises
+# this package's bridge from OTEL_EXPORTER_OTLP_ENDPOINT to
+# DASH0_OTEL_COLLECTOR_BASE_URL.
+#
+# The official Ruby image is Debian-based and installs Ruby under /usr/local,
+# since Debian 12's own Ruby (3.1) is older than the distribution supports. It
+# already carries curl.
+
+ARG BASE_IMAGE=ruby:3.3-bookworm
+FROM ${BASE_IMAGE}
+
+ARG ARCH=amd64
+ARG REMOVE_CONFIG_FILE=false
+
+COPY build/local-repo/apt /local-repo
+RUN echo 'deb [trusted=yes] file:///local-repo stable main' \
+    > /etc/apt/sources.list.d/dash0-local.list
+
+RUN apt-get update && apt-get install -y \
+    dash0-injector \
+    dash0-ruby-autoinstrumentation
+
+RUN if [ "$REMOVE_CONFIG_FILE" = true ]; then \
+      rm /etc/opentelemetry/ruby/otel-config.yaml; \
+    fi
+
+# Shortened flush intervals get telemetry to the sink inside the test window.
+# These are OTEL_-prefixed, so they pass the injector's allowlist whichever
+# injector is installed.
+RUN { \
+      echo 'OTEL_SERVICE_NAME=ruby-testapp'; \
+      echo 'OTEL_BSP_SCHEDULE_DELAY=1000'; \
+    } >> /etc/opentelemetry/injector/default_env.conf
+
+# Sinatra, the server it runs on and every gem they depend on, pinned so a gem
+# release cannot change the workload between runs. rack matters most: its
+# instrumentation produces the SERVER span. logger is left to the base image,
+# whose default gem satisfies sinatra.
+RUN gem install --no-document --ignore-dependencies \
+    rack:3.2.8 \
+    rack-session:2.1.2 \
+    rack-protection:4.1.1 \
+    mustermann:3.1.1 \
+    tilt:2.9.0 \
+    sinatra:4.1.1 \
+    rackup:2.2.1 \
+    webrick:1.9.1
+
+COPY tests/shared/ruby/app.rb /app/app.rb
+
+EXPOSE 3000
+
+CMD ["ruby", "/app/app.rb"]

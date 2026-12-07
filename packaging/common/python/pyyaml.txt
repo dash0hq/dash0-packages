@@ -1,0 +1,16 @@
+# PyYAML is the one dependency dash0-opentelemetry does not pin. It declares it
+# unbounded on purpose, so an application running its own PyYAML keeps the
+# distribution active. Pinning it here instead, as a pip constraint rather than
+# a requirement, leaves that decision with the distribution and fixes only
+# which release this package ships.
+#
+# Before bumping, check that the new release still imports its compiled
+# accelerator inside a try block and still sets __with_libyaml__ to False when
+# that import fails. That fallback is the entire reason pyyaml is in
+# abiExceptions in internal/fetch/pypi.go: without it, a wheel built for
+# CPython 3.10 does not import on any other interpreter.
+#
+# The marker below has to stay immediately above the value: the Renovate
+# pattern in .github/renovate.json5 requires it on the next line.
+# renovate: datasource=pypi depName=pyyaml
+6.0.3

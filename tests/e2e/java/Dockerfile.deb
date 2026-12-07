@@ -1,0 +1,53 @@
+# Copyright Dash0 Inc.
+# SPDX-License-Identifier: Apache-2.0
+
+# End-to-end image for the Dash0 Java DEB packages. Installs the injector and
+# the Java agent from a local APT repository built out of build/packages, then
+# runs a plain HTTP server that knows nothing about OpenTelemetry. The Go test
+# drives traffic and asserts on what reaches the sink, so what is verified is
+# the real injector-activated path and not a hand-set -javaagent:.
+#
+# BASE_IMAGE is a build arg so the same Dockerfile covers several apt-based
+# images.
+#
+# The official Temurin image is Ubuntu-based and carries a JDK rather than a
+# JRE, which is what lets the application be compiled at image build time.
+
+ARG BASE_IMAGE=eclipse-temurin:21-jdk
+FROM ${BASE_IMAGE}
+
+ARG ARCH=amd64
+ARG REMOVE_CONFIG_FILE=false
+
+RUN apt-get update && apt-get install -y curl && rm -rf /var/lib/apt/lists/*
+
+COPY build/local-repo/apt /local-repo
+RUN echo 'deb [trusted=yes] file:///local-repo stable main' \
+    > /etc/apt/sources.list.d/dash0-local.list
+
+RUN apt-get update && apt-get install -y \
+    dash0-injector \
+    dash0-java-autoinstrumentation
+
+RUN if [ "$REMOVE_CONFIG_FILE" = true ]; then \
+      rm /etc/opentelemetry/java/otel-config.yaml; \
+    fi
+
+# Shortened flush intervals get telemetry to the sink inside the test window.
+# These are OTEL_-prefixed, so they pass the injector's allowlist whichever
+# injector is installed.
+RUN { \
+      echo 'OTEL_SERVICE_NAME=java-testapp'; \
+      echo 'OTEL_BSP_SCHEDULE_DELAY=1000'; \
+      echo 'OTEL_METRIC_EXPORT_INTERVAL=1000'; \
+    } >> /etc/opentelemetry/injector/default_env.conf
+
+COPY tests/shared/java/App.java /app/App.java
+RUN javac -d /app/classes /app/App.java
+
+COPY tests/e2e/java/entrypoint.sh /entrypoint.sh
+RUN chmod +x /entrypoint.sh
+
+EXPOSE 3000
+
+CMD ["/entrypoint.sh"]

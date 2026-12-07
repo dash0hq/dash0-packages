@@ -1,0 +1,250 @@
+# Copyright Dash0 Inc.
+# SPDX-License-Identifier: Apache-2.0
+
+name: Verify the published repositories
+
+on:
+  workflow_call:
+    inputs:
+      repo-base-url:
+        description: Base URL the published repositories are served from.
+        required: true
+        type: string
+      inrelease-sha256:
+        description: SHA-256 of the InRelease that was uploaded.
+        required: true
+        type: string
+      repomd-sha256:
+        description: SHA-256 of the repomd.xml that was uploaded.
+        required: true
+        type: string
+      cert-sha256:
+        description: SHA-256 of the armoured certificate that was uploaded.
+        required: true
+        type: string
+      keyring-sha256:
+        description: SHA-256 of the dearmored certificate that was uploaded.
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  REPO_BASE_URL: ${{ inputs.repo-base-url }}
+
+jobs:
+  apt:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Wait until the published APT index is the index that was uploaded
+        uses: ./.github/actions/await-published-object
+        with:
+          url: ${{ inputs.repo-base-url }}/apt/dists/stable/InRelease
+          sha256: ${{ inputs.inrelease-sha256 }}
+
+      - name: Wait until the published keyring is the keyring that was uploaded
+        uses: ./.github/actions/await-published-object
+        with:
+          url: ${{ inputs.repo-base-url }}/dash0-archive-keyring.pgp
+          sha256: ${{ inputs.keyring-sha256 }}
+
+      - name: Install from the APT repository (debian:12)
+        run: |
+          set -euo pipefail
+          trusted=$(./repo/trusted-fingerprints.sh)
+          docker run --rm -e TRUSTED_FPRS="$trusted" \
+            -e BASE="${REPO_BASE_URL}" debian:12 bash -euo pipefail -c '
+            export DEBIAN_FRONTEND=noninteractive
+            apt-get update -qq && apt-get install -y -qq curl gnupg ca-certificates >/dev/null
+
+            curl -fsSL "$BASE/dash0-archive-keyring.pgp" \
+              -o /usr/share/keyrings/dash0-archive-keyring.pgp
+            cat > /etc/apt/sources.list.d/dash0.sources <<EOF
+          Types: deb
+          URIs: $BASE/apt
+          Suites: stable
+          Components: main
+          Signed-By: /usr/share/keyrings/dash0-archive-keyring.pgp
+          EOF
+
+            apt-get update
+            apt-get install -y dash0-keyring
+            dpkg -S /usr/share/keyrings/dash0-archive-keyring.pgp | grep -q "^dash0-keyring:"
+            dpkg -S /etc/apt/sources.list.d/dash0.sources | grep -q "^dash0-keyring:"
+            test "$(ls /etc/apt/sources.list.d/ | grep -c "^dash0")" -eq 1
+
+            # The command the install page gives. Recommends that cannot be
+            # satisfied are skipped silently, so every language is checked by name.
+            apt-get update
+            apt-get install -y dash0-opentelemetry
+            for pkg in dash0-injector dash0-dotnet-autoinstrumentation dash0-java-autoinstrumentation \
+                dash0-nodejs-autoinstrumentation dash0-python-autoinstrumentation dash0-ruby-autoinstrumentation; do
+              dpkg -s "$pkg" | grep -q "^Status: install ok installed" || { echo "$pkg was not installed"; exit 1; }
+            done
+
+            work=$(mktemp -d)
+            printf "%s\n" "$TRUSTED_FPRS" | grep -v "^$" > "$work/trusted.fpr" || true
+            if [ ! -s "$work/trusted.fpr" ]; then
+              echo "no fingerprint from repo/keys/EXPECTED_FPR reached the container"
+              exit 1
+            fi
+            gpg --show-keys --with-colons /usr/share/keyrings/dash0-archive-keyring.pgp \
+              | awk -F: "/^pub:/ {p = 1} /^fpr:/ {if (p) {print \$10; p = 0}}" > "$work/published.fpr"
+            if ! grep -qxiFf "$work/trusted.fpr" "$work/published.fpr"; then
+              echo "the published keyring carries $(tr "\n" " " < "$work/published.fpr")"
+              echo "and repo/keys/EXPECTED_FPR trusts none of them"
+              exit 1
+            fi
+            echo "APT: verified against $(grep -xiFf "$work/trusted.fpr" "$work/published.fpr" | tr "\n" " ")"
+            echo "APT: keyring owned by dash0-keyring"
+          '
+
+      - name: Refuse to pass if an unsigned repository would also have worked
+        run: |
+          set -euo pipefail
+          out=$(docker run --rm -e BASE="${REPO_BASE_URL}" debian:12 bash -euo pipefail -c '
+            export DEBIAN_FRONTEND=noninteractive
+            apt-get update -qq && apt-get install -y -qq curl gnupg ca-certificates >/dev/null
+            gpg --batch --quiet --passphrase "" --quick-generate-key "Wrong Key <wrong@invalid>" rsa2048 sign never
+            gpg --export > /usr/share/keyrings/wrong.gpg
+            echo "deb [signed-by=/usr/share/keyrings/wrong.gpg] $BASE/apt stable main" \
+              > /etc/apt/sources.list.d/dash0.list
+            rm -f /etc/apt/sources.list /etc/apt/sources.list.d/debian.sources
+            echo SETUP-OK
+            apt-get update && echo UPDATE-ACCEPTED || echo UPDATE-REFUSED
+          ') || true
+          echo "$out"
+
+          if ! grep -qx SETUP-OK <<< "$out"; then
+            echo "::error::the container never reached apt-get update, so this step tested nothing"
+            exit 1
+          fi
+          if grep -qx UPDATE-ACCEPTED <<< "$out"; then
+            echo "::error::apt accepted the repository under the WRONG key; verification is not happening"
+            exit 1
+          fi
+          if ! grep -qx UPDATE-REFUSED <<< "$out"; then
+            echo "::error::apt-get update reported neither outcome, so this step tested nothing"
+            exit 1
+          fi
+          if ! grep -q NO_PUBKEY <<< "$out"; then
+            echo "::error::apt refused without checking a signature; it never fetched the index"
+            exit 1
+          fi
+          echo "apt correctly refused the repository under a different key"
+
+  rpm:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Wait until the published YUM index is the index that was uploaded
+        uses: ./.github/actions/await-published-object
+        with:
+          url: ${{ inputs.repo-base-url }}/rpm/packages/repodata/repomd.xml
+          sha256: ${{ inputs.repomd-sha256 }}
+
+      - name: Wait until the published certificate is the certificate that was uploaded
+        uses: ./.github/actions/await-published-object
+        with:
+          url: ${{ inputs.repo-base-url }}/dash0.asc
+          sha256: ${{ inputs.cert-sha256 }}
+
+      - name: Assert the published key carries a certificate this repository trusts
+        run: |
+          set -euo pipefail
+          work=$(mktemp -d)
+          ./repo/trusted-fingerprints.sh > "$work/trusted.fpr"
+          curl -fsSL "${REPO_BASE_URL}/dash0.asc" -o "$work/published.asc"
+          mapfile -t fprs < <(gpg --show-keys --with-colons "$work/published.asc" \
+            | awk -F: '/^pub:/ {p = 1} /^fpr:/ {if (p) {print $10; p = 0}}')
+          if [ "${#fprs[@]}" -eq 0 ]; then
+            echo "::error::the published key file carries no certificate at all"
+            exit 1
+          fi
+          if ! printf '%s\n' "${fprs[@]}" | grep -qxiFf "$work/trusted.fpr"; then
+            echo "::error::published key carries ${fprs[*]}, and repo/keys/EXPECTED_FPR trusts none of them: $(tr '\n' ' ' < "$work/trusted.fpr")"
+            exit 1
+          fi
+          echo "the published key carries ${#fprs[@]} certificate(s): ${fprs[*]}"
+          echo "including $(printf '%s\n' "${fprs[@]}" | grep -xiFf "$work/trusted.fpr" | tr '\n' ' '), which repo/keys/EXPECTED_FPR trusts"
+
+      - name: Install from the YUM repository (fedora:41)
+        run: |
+          docker run --rm -e BASE="${REPO_BASE_URL}" fedora:41 bash -euo pipefail -c '
+            mkdir -p /etc/pki/rpm-gpg
+            curl -fsSL "$BASE/dash0.asc" -o /etc/pki/rpm-gpg/RPM-GPG-KEY-dash0
+
+            cat > /etc/yum.repos.d/dash0.repo <<EOF
+          [dash0]
+          name=Dash0
+          baseurl=$BASE/rpm/packages
+          enabled=1
+          gpgcheck=1
+          repo_gpgcheck=1
+          gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-dash0
+          EOF
+
+            dnf -y makecache --refresh
+            dnf install -y --disablerepo="*" --enablerepo=dash0 dash0-keyring
+            rpm -qf /etc/pki/rpm-gpg/RPM-GPG-KEY-dash0 | grep -q "^dash0-keyring-"
+
+            # The command the install page gives. Weak dependencies that cannot
+            # be satisfied are skipped silently, so every language is checked by
+            # name.
+            dnf install -y --disablerepo="*" --enablerepo=dash0 dash0-opentelemetry
+            rpm -q dash0-injector dash0-dotnet-autoinstrumentation dash0-java-autoinstrumentation \
+              dash0-nodejs-autoinstrumentation dash0-python-autoinstrumentation dash0-ruby-autoinstrumentation
+            echo "DNF: installed with gpgcheck=1 and repo_gpgcheck=1, keyring owned by dash0-keyring"
+          '
+
+      - name: Refuse to pass if an unsigned repository would also have worked (fedora:41)
+        run: |
+          set -euo pipefail
+          out=$(docker run --rm -e BASE="${REPO_BASE_URL}" fedora:41 bash -euo pipefail -c '
+            dnf install -y -q gnupg2 >/dev/null 2>&1
+            mkdir -p /etc/pki/rpm-gpg
+            gpg --batch --quiet --passphrase "" --quick-generate-key "Wrong Key <wrong@invalid>" rsa2048 sign never
+            gpg --export --armor > /etc/pki/rpm-gpg/RPM-GPG-KEY-wrong
+
+            cat > /etc/yum.repos.d/dash0.repo <<EOF
+          [dash0]
+          name=Dash0
+          baseurl=$BASE/rpm/packages
+          enabled=1
+          gpgcheck=1
+          repo_gpgcheck=1
+          gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-wrong
+          EOF
+
+            echo SETUP-OK
+            dnf -y makecache --refresh --disablerepo="*" --enablerepo=dash0 2>&1 || true
+            dnf install -y --disablerepo="*" --enablerepo=dash0 dash0-keyring 2>&1 \
+              && echo INSTALL-ACCEPTED || echo INSTALL-REFUSED
+          ') || true
+          echo "$out"
+
+          if ! grep -qx SETUP-OK <<< "$out"; then
+            echo "::error::the container never reached dnf makecache, so this step tested nothing"
+            exit 1
+          fi
+          if grep -qx INSTALL-ACCEPTED <<< "$out"; then
+            echo "::error::dnf accepted the repository under the WRONG key; verification is not happening"
+            exit 1
+          fi
+          if ! grep -qx INSTALL-REFUSED <<< "$out"; then
+            echo "::error::dnf reported neither outcome, so this step tested nothing"
+            exit 1
+          fi
+          if ! grep -qi "signature verification error" <<< "$out"; then
+            echo "::error::dnf refused without checking a signature; it never verified repomd.xml"
+            exit 1
+          fi
+          echo "dnf correctly refused the repository under a different key"

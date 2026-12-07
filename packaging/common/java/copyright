@@ -1,0 +1,3 @@
+The Dash0 Java agent under /usr/lib/opentelemetry/java and the libraries
+bundled into it keep their own copyright and license. The agent jar carries
+their license texts under META-INF/licenses.

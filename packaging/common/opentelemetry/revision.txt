@@ -1,0 +1,3 @@
+# Packaging revision. Bump when shipping a new package built from the same
+# version, such as a README change. Reset to 1 whenever the version changes.
+1

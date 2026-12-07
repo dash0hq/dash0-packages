@@ -1,0 +1,4 @@
+The Dash0 Python distribution and its dependencies under
+/usr/lib/opentelemetry/python keep their own copyright and license. The license
+files those Python packages publish are installed in their .dist-info
+directories.

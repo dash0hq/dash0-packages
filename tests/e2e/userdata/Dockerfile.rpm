@@ -1,0 +1,17 @@
+# Copyright Dash0 Inc.
+# SPDX-License-Identifier: Apache-2.0
+
+ARG BASE_IMAGE=fedora:41
+FROM ${BASE_IMAGE}
+
+ARG ARCH=amd64
+
+RUN dnf install -y python3 python3-flask && dnf clean all
+
+COPY build/local-repo/rpm /local-repo
+COPY tests/e2e/userdata/user-data-rpm.sh /dash0-user-data.sh
+COPY tests/shared/python/app.py /app/app.py
+
+EXPOSE 3000
+
+CMD ["sleep", "infinity"]

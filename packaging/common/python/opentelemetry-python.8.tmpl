@@ -1,0 +1,203 @@
+.\" Copyright Dash0 Inc.
+.\" SPDX-License-Identifier: Apache-2.0
+.TH OPENTELEMETRY-PYTHON 8 "@DATE@" "dash0-python-autoinstrumentation @VERSION@" "System Administration"
+.SH NAME
+opentelemetry-python \- Dash0 OpenTelemetry auto-instrumentation for Python
+.SH DESCRIPTION
+The
+.B dash0-python-autoinstrumentation
+package installs the Dash0 distribution of the OpenTelemetry Python SDK,
+together with the drop-in configuration that lets the OpenTelemetry injector
+load it into Python processes.
+.PP
+It provides
+.BR opentelemetry-python-autoinstrumentation1 ,
+the same virtual package the upstream Python auto-instrumentation provides,
+and replaces that package. Only one provider can be installed at a time.
+.PP
+Instrumentation is applied by the
+.BR opentelemetry-injector (8)
+package, which preloads a shared library that prepends the bundled tree to
+.B PYTHONPATH
+for processes it instruments. Python's
+.B site
+machinery then imports
+.B sitecustomize
+from it at interpreter startup. Installing this package alone instruments
+nothing; the injector is what activates it.
+.SH FILES
+.TP
+.B /usr/lib/opentelemetry/python/glibc
+The bundled Dash0 distribution and its dependencies.
+.TP
+.B /usr/lib/opentelemetry/python/glibc/sitecustomize.py
+Entry point imported at interpreter startup.
+.TP
+.B /usr/lib/opentelemetry/python/glibc/all-dependencies.txt
+The exact versions this package ships, read at startup to detect version
+conflicts with the application.
+.TP
+.B /etc/opentelemetry/injector/conf.d/python.conf
+Tells the injector where the tree lives. Managed by this package; put local
+overrides in a file that sorts later, such as
+.BR zz-local-python.conf .
+The value is a prefix: the injector appends
+.B /glibc
+to it.
+.TP
+.B /etc/opentelemetry/injector/default_env.conf
+Environment applied to every instrumented process. Owned by the injector
+package, and where this package's configuration is set.
+.TP
+.B /etc/opentelemetry/python/otel-config.yaml
+Declarative configuration, read whenever
+.B OTEL_CONFIG_FILE
+is unset or empty. Managed by this package, and an edited copy is preserved
+across upgrades.
+.SH CONFIGURATION
+Configuration is by environment variable, set in
+.BR default_env.conf .
+The injector forwards only variables whose names carry an allowed prefix,
+fixed when the injector was compiled. The
+.B dash0-injector
+package allows
+.B OTEL_
+and
+.BR DASH0_ ;
+upstream's
+.B opentelemetry-injector
+allows only
+.BR OTEL_ .
+.TP
+.B OTEL_EXPORTER_OTLP_ENDPOINT
+Where telemetry is sent. The distribution copies it to
+.B DASH0_OTEL_COLLECTOR_BASE_URL
+when that is unset, which is what makes it configurable through either
+injector.
+.TP
+.B OTEL_EXPORTER_OTLP_HEADERS
+Comma-separated headers, used for the Dash0 authorization token and dataset.
+Parsed as baggage, so the space in
+.B Bearer <token>
+must be written
+.BR %20 .
+.TP
+.B OTEL_SERVICE_NAME
+Service name reported for the process.
+.TP
+.B DASH0_OTEL_COLLECTOR_BASE_URL
+Read directly by the distribution and takes precedence over the bridged value.
+.TP
+.B OTEL_INJECTOR_LOG_LEVEL
+Set to
+.B debug
+to have the startup checks explain what they decided and why.
+.TP
+.B OTEL_CONFIG_FILE
+Path of an OpenTelemetry declarative configuration file, read instead of
+.BR /etc/opentelemetry/python/otel-config.yaml .
+Either file decides every setting it names, the per-signal endpoint variables
+included. A setting the file omits is not automatically left to its variable:
+whether it still applies depends on whether the configuration layer hands the
+SDK a null for it or substitutes a default of its own first. The shipped file names every
+setting the layer would otherwise substitute, so
+.BR OTEL_METRIC_EXPORT_INTERVAL ,
+.B OTEL_METRIC_EXPORT_TIMEOUT
+and the four
+.B OTEL_BLRP_
+settings all keep working through
+.BR default_env.conf .
+.B OTEL_EXPORTER_OTLP_TIMEOUT
+and the four
+.B OTEL_BSP_
+settings keep working without the file naming them, the SDK reading them
+itself. A configuration file of your own has to carry the same interpolations.
+Every
+.B DASH0_
+variable above keeps applying, each being read by something other than the
+SDK's own environment reader.
+.PP
+Like the upstream Python package, this package ships
+.BR /etc/opentelemetry/python/otel-config.yaml ,
+and the distribution configures the SDK from it whenever
+.B OTEL_CONFIG_FILE
+is unset or empty, so it is the default configuration of every instrumented
+Python process. It interpolates the endpoint, headers, compression and resource
+attributes from the variables above, so
+.B default_env.conf
+stays the single place to set them. It also lists the Dash0 distribution's
+resource detectors,
+.BR dash0_distribution ,
+.B dash0_service_name
+and
+.BR dash0_kubernetes ,
+so the service name is still derived from the entrypoint script. The upstream
+package's SDK does not know those names: remove them from an edited copy before
+switching to it. It declares the propagators
+.BR tracecontext ,
+.B baggage
+and
+.BR xray ,
+in that order, so an incoming X-Ray context wins over
+.BR traceparent ,
+and sets the
+.B always_on
+sampler.
+.PP
+The shipped file exports over OTLP/HTTP only and does not read
+.BR OTEL_EXPORTER_OTLP_PROTOCOL .
+Without a configuration file, a collector base URL on the OTLP/gRPC port 4317
+is rewritten to port 4318 for HTTP; the file appends the signal path to
+.B OTEL_EXPORTER_OTLP_ENDPOINT
+as it is, so it sends HTTP to port 4317 and nothing arrives. Point
+.B DASH0_OTEL_COLLECTOR_BASE_URL
+or
+.B OTEL_EXPORTER_OTLP_ENDPOINT
+at the collector's OTLP/HTTP port, 4318 by default, or set
+.B OTEL_CONFIG_FILE
+to a copy with
+.B otlp_grpc
+exporters.
+.PP
+This package ships no
+.B otel-config-check
+binary.
+.SH STARTUP CHECKS
+The distribution stands down, rather than failing, when it cannot safely
+instrument a process. It logs the reason to standard error and removes itself
+from
+.B PYTHONPATH
+for the process and its children. It stands down when the interpreter is older
+than Python 3.10, when the application already carries OpenTelemetry packages
+of its own, and when an application dependency version conflicts with a version
+this package ships.
+.SH RESOURCE ATTRIBUTES
+Every instrumented process reports the package it came from, so telemetry can
+be correlated with a package upgrade:
+.TP
+.B dash0.package.name
+.BR dash0-python-autoinstrumentation .
+.TP
+.B dash0.package.version
+The installed package version, packaging revision included.
+.PP
+Both are set before the SDK starts, and anything set in
+.B default_env.conf
+overrides them. With a configuration file in effect, they reach the resource
+through the shipped file's
+.BR attributes_list .
+When the startup checks stand the distribution down, both are
+withdrawn again, so an application instrumented by something else is not
+labelled with this package.
+.SH VERSIONING
+The package version is the version of the bundled distribution followed by a
+packaging revision:
+.B 0.3.1-1
+is the first package built from distribution 0.3.1. On RPM distributions the
+revision is the
+.B Release
+field.
+.SH SEE ALSO
+.BR opentelemetry-injector (8)
+.PP
+https://github.com/dash0hq/opentelemetry-python-distribution

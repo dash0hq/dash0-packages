@@ -1,0 +1,107 @@
+# Copyright Dash0 Inc.
+# SPDX-License-Identifier: Apache-2.0
+
+name: Synchronize package docs to dash0.com/docs
+
+# Copies the package docs in packaging/common into the documentation on
+# https://www.dash0.com/docs and opens a pull request against the documentation
+# repository. The overview (packaging/common/README.md) and one README per
+# package are synced, with the changes declared in
+# .github/workflows/sync-docs/transformations.yaml.
+#
+# The transformations and the pull request flow live in the shared
+# dash0hq/sync-docs-action composite action. This workflow only supplies the
+# inputs for this repository and the token.
+#
+# ci.yml calls this workflow with dry-run: true on every build, to check that
+# the transformations still apply and that every README is wired up. A dry run
+# stops after the transformation step: it checks out no target repository,
+# opens no pull request and needs no secrets. A full sync is started by hand
+# (workflow_dispatch with dry-run unchecked).
+#
+# The target repository and the directory in it that receives the pages come
+# from the SYNC_DOCUMENTATION_TARGET_REPOSITORY and
+# SYNC_DOCUMENTATION_TARGET_DIRECTORY secrets, so the name and layout of the
+# non-public repository are not in this public file.
+#
+# The token for the target repository is a short-lived installation token of
+# the GitHub App "Dash0 Docs Sync" (dash0-docs-sync), which is installed only on
+# the target repository. Each full sync mints one from the
+# DOCS_SYNC_APP_CLIENT_ID organization variable and the
+# DOCS_SYNC_APP_PRIVATE_KEY organization secret, restricted to the target
+# repository and to Contents (push the branch), Pull requests (open the pull
+# request) and Members (request the reviewing team). GITHUB_TOKEN cannot be used
+# instead: it has no access to other repositories, and a pull request opened
+# with it would not start the target repository's CI.
+
+on:
+  workflow_dispatch:
+    inputs:
+      dry-run:
+        description: Only check that the doc transformations still apply, do not open a pull request in the documentation repository.
+        type: boolean
+        default: true
+  workflow_call:
+    inputs:
+      dry-run:
+        description: Only check that the doc transformations still apply, do not open a pull request in the documentation repository.
+        type: boolean
+        default: false
+    secrets:
+      DOCS_SYNC_APP_PRIVATE_KEY:
+        description: Private key of the GitHub App that opens the pull request in the documentation repository. Only required when dry-run is false.
+        required: false
+      SYNC_DOCUMENTATION_TARGET_REPOSITORY:
+        description: owner/name of the documentation repository. Only required when dry-run is false.
+        required: false
+      SYNC_DOCUMENTATION_TARGET_DIRECTORY:
+        description: Directory in the documentation repository that receives the pages. Only required when dry-run is false.
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  sync-docs:
+    name: Synchronize package docs to dash0.com/docs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Skipped on a dry run, which needs no token.
+      - name: Create a GitHub App token for the documentation repository
+        id: app-token
+        if: ${{ !inputs.dry-run }}
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          client-id: ${{ vars.DOCS_SYNC_APP_CLIENT_ID }}
+          private-key: ${{ secrets.DOCS_SYNC_APP_PRIVATE_KEY }}
+          repositories: ${{ secrets.SYNC_DOCUMENTATION_TARGET_REPOSITORY }}
+          permission-contents: write
+          permission-pull-requests: write
+          permission-members: read
+
+      # One invocation for both modes. On a dry run the action ignores the
+      # target-side inputs, so they are passed unconditionally.
+      - name: Synchronize docs to the website
+        uses: dash0hq/sync-docs-action@cb2f785f544af62902145e9a07ca97d74af3769b # v0.7.0
+        with:
+          dry-run: ${{ inputs.dry-run }}
+          source-root: packaging/common
+          # Resolved relative to source-root; the file lives under the
+          # repository root's .github/, so step back up.
+          transformations-file: ../../.github/workflows/sync-docs/transformations.yaml
+          target-repository: ${{ secrets.SYNC_DOCUMENTATION_TARGET_REPOSITORY }}
+          target-directory: ${{ secrets.SYNC_DOCUMENTATION_TARGET_DIRECTORY }}
+          target-github-token: ${{ steps.app-token.outputs.token }}
+          pr-branch: sync-dash0-packages-docs
+          pr-title: "docs: synchronize Dash0 Linux package documentation"
+          pr-body: >-
+            This PR synchronizes the documentation of the Dash0 DEB and RPM
+            packages from [dash0hq/dash0-packages](https://github.com/dash0hq/dash0-packages)
+            into the documentation on https://www.dash0.com/docs.
+          commit-message: "docs: synchronize Dash0 Linux package docs"
+          pr-reviewers: dash0hq/engineering-docs

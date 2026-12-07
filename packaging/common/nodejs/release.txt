@@ -1,0 +1,2 @@
+# renovate: datasource=npm depName=@dash0/opentelemetry
+6.0.0

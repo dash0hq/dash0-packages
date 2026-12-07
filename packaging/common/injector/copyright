@@ -1,0 +1,4 @@
+The library under /usr/lib/opentelemetry/injector is the OpenTelemetry
+injector, Copyright The OpenTelemetry Authors and licensed under the Apache
+License, Version 2.0, the same license as the packaging. The NOTICE below
+names the source it is built from.

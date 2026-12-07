@@ -1,0 +1,45 @@
+# Copyright Dash0 Inc.
+# SPDX-License-Identifier: Apache-2.0
+
+name: Await a published object
+description: >-
+  Polls one URL until the object it serves hashes to the expected SHA-256, so
+  that a verification step reads what this publish uploaded rather than what the
+  CDN still holds from the previous one.
+
+inputs:
+  url:
+    description: Full URL of the published object
+    required: true
+  sha256:
+    description: SHA-256 the object must hash to before the step succeeds
+    required: true
+  timeout:
+    description: Seconds to keep polling before giving up
+    required: false
+    default: "600"
+
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        URL: ${{ inputs.url }}
+        WANT: ${{ inputs.sha256 }}
+        TIMEOUT: ${{ inputs.timeout }}
+      run: |
+        set -euo pipefail
+        if [ -z "$WANT" ]; then
+          echo "::error::no expected checksum was given for ${URL}"
+          exit 1
+        fi
+        deadline=$((SECONDS + TIMEOUT))
+        until [ "$(curl -fsSL --connect-timeout 10 --max-time 30 "$URL" | sha256sum | cut -d' ' -f1)" = "$WANT" ]; do
+          if [ "$SECONDS" -ge "$deadline" ]; then
+            echo "::error::${URL} is still not ${WANT} after ${TIMEOUT}s"
+            exit 1
+          fi
+          echo "${URL} is not yet current, retrying in 10s"
+          sleep 10
+        done
+        echo "${URL} is ${WANT}"

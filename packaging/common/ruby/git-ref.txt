@@ -1,0 +1,8 @@
+# The opentelemetry-ruby-distribution revision this package is built from: a
+# tag, a branch, or a full 40-character commit id. Prefer a tag.
+#
+# Both the distribution and the gem closure come from this checkout: the closure
+# is the one pinned by its packaging/Gemfile.lock.
+#
+# renovate: datasource=github-tags depName=dash0hq/opentelemetry-ruby-distribution
+v0.2.1

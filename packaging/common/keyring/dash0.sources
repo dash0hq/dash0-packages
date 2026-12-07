@@ -1,0 +1,5 @@
+Types: deb
+URIs: https://packages.dash0.com/apt
+Suites: stable
+Components: main
+Signed-By: /usr/share/keyrings/dash0-archive-keyring.pgp

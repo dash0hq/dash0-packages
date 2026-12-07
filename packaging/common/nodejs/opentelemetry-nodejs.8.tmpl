@@ -1,0 +1,154 @@
+.\" Copyright Dash0 Inc.
+.\" SPDX-License-Identifier: Apache-2.0
+.TH OPENTELEMETRY-NODEJS 8 "@DATE@" "dash0-nodejs-autoinstrumentation @VERSION@" "System Administration"
+.SH NAME
+opentelemetry-nodejs \- Dash0 OpenTelemetry auto-instrumentation for Node.js
+.SH DESCRIPTION
+The
+.B dash0-nodejs-autoinstrumentation
+package installs the Dash0 distribution of the OpenTelemetry Node.js SDK,
+together with the drop-in configuration that lets the OpenTelemetry injector
+load it into Node.js processes.
+.PP
+It provides
+.BR opentelemetry-nodejs-autoinstrumentation1 ,
+the same virtual package the upstream Node.js auto-instrumentation provides,
+and replaces that package. Only one provider can be installed at a time.
+.PP
+Instrumentation is applied by the
+.BR opentelemetry-injector (8)
+package, which preloads a shared library that sets
+.B NODE_OPTIONS
+for processes it instruments. Installing this package alone instruments
+nothing; the injector is what activates it.
+.SH FILES
+.TP
+.B /usr/lib/opentelemetry/nodejs/register.js
+Entry point loaded via
+.BR "node --require" .
+.TP
+.B /usr/lib/opentelemetry/nodejs/node_modules
+The bundled Dash0 distribution and its dependencies.
+.TP
+.B /etc/opentelemetry/injector/conf.d/nodejs.conf
+Tells the injector where the entry point lives. Managed by this package; put
+local overrides in a file that sorts later, such as
+.BR zz-local-nodejs.conf .
+.TP
+.B /etc/opentelemetry/nodejs/otel-config.yaml
+Declarative configuration, used when
+.B OTEL_CONFIG_FILE
+is unset.
+.TP
+.B /etc/opentelemetry/injector/default_env.conf
+Environment applied to every instrumented process. Owned by the injector
+package, and where this package's configuration is set.
+.SH CONFIGURATION
+Configuration is by environment variable, set in
+.BR default_env.conf .
+The injector forwards only variables whose names carry an allowed prefix,
+fixed when the injector was compiled. The
+.B dash0-injector
+package allows
+.B OTEL_
+and
+.BR DASH0_ ;
+upstream's
+.B opentelemetry-injector
+allows only
+.BR OTEL_ ,
+so with that one a
+.B DASH0_
+variable set in this file never reaches the process.
+.TP
+.B OTEL_EXPORTER_OTLP_ENDPOINT
+Where telemetry is sent. This package's
+.B register.js
+copies it to
+.B DASH0_OTEL_COLLECTOR_BASE_URL
+when that is unset, which is what makes the distribution configurable through
+the injector.
+.TP
+.B OTEL_EXPORTER_OTLP_HEADERS
+Comma-separated headers, used for the Dash0 authorization token and dataset.
+Parsed as baggage, so the space in
+.B Bearer <token>
+must be written
+.BR %20 .
+.TP
+.B OTEL_SERVICE_NAME
+Service name reported for the process.
+.TP
+.B DASH0_OTEL_COLLECTOR_BASE_URL
+Read directly by the distribution and takes precedence over the bridged value.
+With a configuration file in effect, it sets
+.B OTEL_EXPORTER_OTLP_ENDPOINT
+when that is unset. Settable in
+.B default_env.conf
+only with the
+.B dash0-injector
+package; with upstream's injector it has to be set some other way, such as in a
+systemd unit.
+.TP
+.B DASH0_DISABLE
+Set to a true value to leave processes uninstrumented without uninstalling
+this package. Same caveat as above.
+.TP
+.B OTEL_CONFIG_FILE
+Path to an OpenTelemetry declarative configuration file. When unset,
+.B /etc/opentelemetry/nodejs/otel-config.yaml
+is used if it exists. The file configures the SDK, and other
+.B OTEL_
+variables apply only where the file references them. Requires Node.js 18.19.0
+or later, excluding 20.0.0 to 20.5.1; on older versions the distribution
+configures itself from the environment instead.
+.PP
+Like the upstream Node.js package, this package ships
+.BR /etc/opentelemetry/nodejs/otel-config.yaml ,
+which the distribution reads whenever
+.B OTEL_CONFIG_FILE
+is unset. It interpolates the endpoint, headers, compression, metric export
+interval and resource attributes from the variables above, and reads the
+service name through the
+.B service
+and
+.B dash0_service_name
+detectors, so
+.B default_env.conf
+stays the single place to set them. It also lists the Dash0 distribution's
+resource detectors,
+.BR dash0_distribution ,
+.B dash0_service_name
+and
+.BR dash0_kubernetes ,
+so the service name is still derived from the application's
+.BR package.json .
+The upstream package refuses to start from a file that lists them: remove them
+from an edited copy before switching to it.
+.SH RESOURCE ATTRIBUTES
+Every instrumented process reports the package it came from, so telemetry can
+be correlated with a package upgrade:
+.TP
+.B dash0.package.name
+.BR dash0-nodejs-autoinstrumentation .
+.TP
+.B dash0.package.version
+The installed package version, packaging revision included.
+.PP
+Both are set before the SDK starts, and anything set in
+.B default_env.conf
+overrides them. With a configuration file in effect, the shipped file carries
+them over through
+.BR attributes_list .
+.SH VERSIONING
+The package version is the version of the bundled distribution followed by a
+packaging revision:
+.B 4.2.13-1
+is the first package built from distribution 4.2.13. On RPM distributions the
+revision is the
+.B Release
+field.
+.SH SEE ALSO
+.BR opentelemetry-injector (8)
+.PP
+https://github.com/dash0hq/opentelemetry-js-distribution

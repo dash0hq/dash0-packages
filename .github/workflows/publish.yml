@@ -1,0 +1,366 @@
+# Copyright Dash0 Inc.
+# SPDX-License-Identifier: Apache-2.0
+
+name: Publish to packages.dash0.com
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: Type publish to confirm. Anything else aborts.
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-production
+  cancel-in-progress: false
+
+env:
+  GO_VERSION: "1.26.11"
+  AWS_REGION: us-east-1
+  REPO_BASE_URL: https://packages.dash0.com
+
+jobs:
+  guard:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Require the confirmation word
+        if: inputs.confirm != 'publish'
+        env:
+          CONFIRM: ${{ inputs.confirm }}
+        run: |
+          echo "::error::confirm was '${CONFIRM}', expected 'publish'"
+          exit 1
+
+      - name: Require the main branch
+        if: github.ref != 'refs/heads/main'
+        env:
+          REF: ${{ github.ref }}
+        run: |
+          echo "::error::publishing is only allowed from main, got ${REF}"
+          exit 1
+
+  signing-key-expiry:
+    needs: guard
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Refuse to publish a certificate whose signing key expires
+        run: |
+          set -uo pipefail
+          if ! ./repo/require-nonexpiring-signing-key.sh repo/keys/dash0.asc; then
+            echo "::error::a key in repo/keys/dash0.asc still carries an expiry, so publishing it would make that expiry permanent for every host that imports it. The key ceremony that removes the expiry has to run first. The step log names the key and the date."
+            exit 1
+          fi
+
+      # Loads the PKCS#11 provider the way sign-publish does, on the same
+      # runner image, before the production approval. A runner image that has
+      # lost a library the provider needs then fails here, before anyone
+      # approves the publish. sign-publish runs on a fresh VM later, so this
+      # narrows the window rather than closing it. Keep runs-on in step with
+      # sign-publish.
+      - name: Refuse to publish from a runner that cannot load the signing provider
+        run: ./repo/pkcs11-provider.sh build/pkcs11/aws_kms_pkcs11.so
+
+  build:
+    needs: guard
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-go
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          build-cache-key: build-${{ matrix.arch }}
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.12"
+
+      - run: make packages ARCH=${{ matrix.arch }} FORMAT=all
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - if: matrix.arch != 'amd64'
+        run: rm -f build/packages/*_all.deb build/packages/*.noarch.rpm
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: packages-${{ matrix.arch }}
+          path: build/packages/
+          if-no-files-found: error
+          retention-days: 30
+
+  validate:
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-go
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          build-cache-key: validate
+
+      - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6.0.0
+        with:
+          pattern: packages-*
+          merge-multiple: true
+          path: build/packages
+
+      - run: make validate
+
+  e2e:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [dotnet, java, nodejs, opentelemetry, python, ruby, userdata]
+        arch: [amd64, arm64]
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-go
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          build-cache-key: e2e-${{ matrix.suite }}-${{ matrix.arch }}
+
+      - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6.0.0
+        with:
+          pattern: packages-*
+          merge-multiple: true
+          path: build/packages
+
+      - run: make e2e-${{ matrix.suite }} ARCH=${{ matrix.arch }}
+
+  sign-publish:
+    needs: [build, validate, e2e, signing-key-expiry]
+    runs-on: ubuntu-24.04
+    environment: production
+    permissions:
+      contents: read
+      id-token: write
+    # The AWS identifiers live on the production environment, not in this file,
+    # so the repository names no account, key, bucket or table.
+    env:
+      SIGNING_KEY_ID: ${{ vars.SIGNING_KEY_ID }}
+      BUCKET: ${{ vars.BUCKET }}
+      DISTRIBUTION_ID: ${{ vars.DISTRIBUTION_ID }}
+      LOCK_TABLE: ${{ vars.LOCK_TABLE }}
+    outputs:
+      signing-subkey: ${{ steps.sign.outputs.subkey }}
+      inrelease-sha256: ${{ steps.metadata.outputs.inrelease-sha256 }}
+      repomd-sha256: ${{ steps.metadata.outputs.repomd-sha256 }}
+      cert-sha256: ${{ steps.metadata.outputs.cert-sha256 }}
+      keyring-sha256: ${{ steps.metadata.outputs.keyring-sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6.0.0
+        with:
+          pattern: packages-*
+          merge-multiple: true
+          path: build/packages
+
+      - name: Show what was built
+        run: ls -la build/packages/
+
+      - name: Require the production environment to be configured
+        run: |
+          set -euo pipefail
+          missing=0
+          for name in PUBLISH_ROLE_ARN SIGNING_KEY_ID BUCKET DISTRIBUTION_ID LOCK_TABLE; do
+            if [ -z "${!name:-}" ]; then
+              echo "::error::set the ${name} variable on the production environment"
+              missing=1
+            fi
+          done
+          exit "${missing}"
+        env:
+          PUBLISH_ROLE_ARN: ${{ vars.PUBLISH_ROLE_ARN }}
+
+      - name: Install repository tooling
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq dpkg-dev gzip createrepo-c rpm
+          for bin in dpkg-scanpackages createrepo_c rpmsign gpg; do
+            command -v "$bin" >/dev/null || { echo "::error::$bin not installed"; exit 1; }
+          done
+          rpm --version && createrepo_c --version
+
+      - uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        with:
+          role-to-assume: ${{ vars.PUBLISH_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Import the certificate and bridge the signing key into gpg
+        id: sign
+        env:
+          KMS_KEY_ID: ${{ env.SIGNING_KEY_ID }}
+        run: |
+          set -euo pipefail
+          spec=$(./repo/kms-gpg-setup.sh | tail -1)
+          primary=$(cat build/kms-gpg/primary.fpr)
+          if [ -z "$primary" ]; then
+            echo "::error::kms-gpg-setup.sh left no fingerprint at build/kms-gpg/primary.fpr"
+            exit 1
+          fi
+          {
+            echo "key-spec=${spec}"
+            echo "subkey=${spec%!}"
+            echo "primary=${primary}"
+          } >> "$GITHUB_OUTPUT"
+          {
+            echo "GNUPGHOME=$PWD/build/kms-gpg/gnupg"
+            echo "XDG_CONFIG_HOME=$PWD/build/kms-gpg/xdg"
+          } >> "$GITHUB_ENV"
+          echo "::notice::signing with subkey ${spec%!} of certificate ${primary}"
+
+      # Everything from here to the release step at the end of this job reads
+      # or writes the bucket, so it all has to be inside one publish lock. An
+      # index generated from a stale read of the pool is uploaded with --delete
+      # over an index that was right.
+      - name: Take the publish lock
+        id: lock
+        run: ./repo/publish-lock.sh acquire
+
+      - name: Stage the certificate
+        run: |
+          set -euo pipefail
+          mkdir -p staging
+          cp build/kms-gpg/public.asc staging/dash0.asc
+          cmp staging/dash0.asc repo/keys/dash0.asc
+          gpg --dearmor < staging/dash0.asc > staging/dash0-archive-keyring.pgp
+          test -s staging/dash0-archive-keyring.pgp
+
+      - name: Add this run's packages to the published pool
+        env:
+          NEW_RPM_LIST: build/new-rpms.txt
+          PUBLISH_LOCK_HELD: "1"
+        run: ./repo/merge-published-pool.sh staging build/packages
+
+      - name: Keep the publish lock while the indexes are generated
+        run: ./repo/publish-lock.sh extend
+
+      - name: Generate and sign the APT repository
+        env:
+          GPG_KEY_ID: ${{ steps.sign.outputs.key-spec }}
+        run: ./repo/generate-apt-repo.sh staging/apt
+
+      - name: Keep the publish lock while the YUM repository is generated
+        run: ./repo/publish-lock.sh extend
+
+      - name: Generate and sign the YUM repository
+        env:
+          GPG_KEY_ID: ${{ steps.sign.outputs.key-spec }}
+          RESIGN_LIST: build/new-rpms.txt
+        run: ./repo/generate-rpm-repo.sh staging/rpm
+
+      - name: Assert the signatures exist and verify locally
+        env:
+          GPG_KEY_ID: ${{ steps.sign.outputs.key-spec }}
+        run: |
+          set -euo pipefail
+          test -s staging/apt/dists/stable/InRelease
+          test -s staging/apt/dists/stable/Release.gpg
+          test -s staging/rpm/packages/repodata/repomd.xml.asc
+          gpg --batch --verify staging/apt/dists/stable/Release.gpg staging/apt/dists/stable/Release
+          gpg --batch --verify staging/rpm/packages/repodata/repomd.xml.asc staging/rpm/packages/repodata/repomd.xml
+
+          rpm --import staging/dash0.asc
+
+          rpm -K staging/rpm/packages/*.rpm > /tmp/rpm-k.txt || true
+          cat /tmp/rpm-k.txt
+          if grep -qv 'digests signatures OK' /tmp/rpm-k.txt; then
+            echo "::error::not every package carries a verifiable signature"
+            exit 1
+          fi
+          echo "all $(wc -l < /tmp/rpm-k.txt) packages carry a verifiable signature"
+
+      - name: Keep the publish lock now that both indexes are generated
+        run: ./repo/publish-lock.sh extend
+
+      - name: Assert the signature came from KMS and not from a local key
+        env:
+          GPG_KEY_ID: ${{ steps.sign.outputs.key-spec }}
+        run: |
+          set -euo pipefail
+          aws kms get-public-key --key-id "$SIGNING_KEY_ID" --region "$AWS_REGION" \
+            --query PublicKey --output text | base64 -d \
+            | openssl rsa -pubin -inform DER -outform PEM 2>/dev/null > /tmp/kms.pem
+          ssh-keygen -i -m PKCS8 -f /tmp/kms.pem | awk '{print $2}' > /tmp/kms.ssh
+          gpg --export-ssh-key "$GPG_KEY_ID" | awk '{print $2}' > /tmp/gpg.ssh
+
+          if ! diff -q /tmp/kms.ssh /tmp/gpg.ssh >/dev/null; then
+            echo "::error::the signing subkey is NOT the KMS key"
+            echo "KMS: $(cut -c1-60 /tmp/kms.ssh)..."
+            echo "GPG: $(cut -c1-60 /tmp/gpg.ssh)..."
+            exit 1
+          fi
+          echo "confirmed: the signing subkey carries the KMS public key"
+
+      - name: Record the checksums of the metadata about to be published
+        id: metadata
+        run: |
+          set -euo pipefail
+          {
+            echo "inrelease-sha256=$(sha256sum staging/apt/dists/stable/InRelease | cut -d' ' -f1)"
+            echo "repomd-sha256=$(sha256sum staging/rpm/packages/repodata/repomd.xml | cut -d' ' -f1)"
+            echo "cert-sha256=$(sha256sum staging/dash0.asc | cut -d' ' -f1)"
+            echo "keyring-sha256=$(sha256sum staging/dash0-archive-keyring.pgp | cut -d' ' -f1)"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Publish
+        env:
+          PUBLISH_LOCK_HELD: "1"
+        run: ./repo/publish-repo.sh staging
+
+      - name: Where it is
+        run: |
+          {
+            echo "### Published to ${REPO_BASE_URL}"
+            echo
+            echo "- Certificate: \`${{ steps.sign.outputs.primary }}\`"
+            echo "- Signed by subkey: \`${{ steps.sign.outputs.subkey }}\`"
+            echo "- Key, armoured, for rpm: \`${REPO_BASE_URL}/dash0.asc\`"
+            echo "- Key, dearmored, for apt: \`${REPO_BASE_URL}/dash0-archive-keyring.pgp\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Release the publish lock
+        if: always() && steps.lock.outcome == 'success'
+        run: ./repo/publish-lock.sh release
+
+  verify:
+    needs: sign-publish
+    uses: ./.github/workflows/verify-published-repository.yml
+    with:
+      repo-base-url: https://packages.dash0.com
+      inrelease-sha256: ${{ needs.sign-publish.outputs.inrelease-sha256 }}
+      repomd-sha256: ${{ needs.sign-publish.outputs.repomd-sha256 }}
+      cert-sha256: ${{ needs.sign-publish.outputs.cert-sha256 }}
+      keyring-sha256: ${{ needs.sign-publish.outputs.keyring-sha256 }}

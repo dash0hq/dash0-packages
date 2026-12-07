@@ -1,0 +1,5 @@
+# Packaging revision. Bump when shipping a new package built from the same
+# opentelemetry-dotnet-distribution release — a changed drop-in, a changed
+# minimum .NET version, a changed man page. Reset to 1 whenever release.txt
+# changes.
+1

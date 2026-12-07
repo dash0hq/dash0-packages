@@ -1,0 +1,5 @@
+The Dash0 .NET distribution under /usr/lib/opentelemetry/dotnet is licensed
+under the Apache License, Version 2.0, and its LICENSE is installed with it.
+It bundles third-party .NET libraries, which keep their own copyright and
+license. The distribution's release archive does not include their license
+texts, so this package does not either.

@@ -1,0 +1,6 @@
+dash0-packages: https://github.com/dash0hq/dash0-packages
+
+The packaging (configuration, scripts, documentation) is Copyright Dash0 Inc.
+and licensed under the Apache License, Version 2.0. On Debian systems the
+license text is in /usr/share/common-licenses/Apache-2.0. The NOTICE at the end
+of this file lists the OpenTelemetry code this repository includes or adapts.

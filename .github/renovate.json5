@@ -1,0 +1,140 @@
+// Copyright Dash0 Inc.
+// SPDX-License-Identifier: Apache-2.0
+//
+// Renovate rather than Dependabot, which is the org's usual choice.
+//
+// The dependencies that matter in this repository are not in a manifest any
+// package manager knows: the Dash0 distribution versions and the injector
+// revision live in plain text files under packaging/common/. Dependabot has no
+// custom or regex manager, so it structurally cannot see them -- it would keep
+// go.mod and the workflow actions current while the three pins that decide what
+// actually ships went stale. Renovate's customManagers read them directly.
+//
+// Only one tool is configured on purpose. Running both would duplicate every
+// Go and GitHub Actions pull request, since those are the ecosystems they
+// overlap on.
+{
+  $schema: "https://docs.renovatebot.com/renovate-schema.json",
+
+  extends: [
+    "config:recommended",
+    // Keeps every action pinned to a commit SHA with the human-readable version
+    // in a trailing comment, and updates both together. Without it Renovate
+    // would happily rewrite a pinned SHA back to a floating tag.
+    "helpers:pinGitHubActionDigests",
+  ],
+
+  // The pins decide what ships, so a human reads every one of these.
+  automerge: false,
+  dependencyDashboard: true,
+  labels: ["dependencies"],
+
+  customManagers: [
+    {
+      // The Dash0 distribution versions. One bare version per file, with the
+      // datasource declared in the comment above it, so the pin file stays
+      // readable on its own and Renovate needs no path-to-ecosystem table here.
+      //
+      // The version must be alone on its line, so this leaves the asset lines
+      // below to the manager after it.
+      customType: "regex",
+      managerFilePatterns: [
+        "/^packaging/common/.*/release\\.txt$/",
+        "/^packaging/common/python/pyyaml\\.txt$/",
+      ],
+      matchStrings: [
+        "#\\s*renovate:\\s*datasource=(?<datasource>\\S+)\\s+depName=(?<depName>\\S+)\\s*\\n(?<currentValue>[^\\s#]+)[ \\t]*(?:\\n|$)",
+      ],
+    },
+    {
+      // GitHub release assets, pinned as "<tag> <sha256> <label>", one line
+      // per asset. The datasource finds the asset carrying currentDigest in
+      // the current release, works out its name in the new release (with the
+      // version substituted when the name contains it), and Renovate rewrites
+      // the tag and the digest together.
+      //
+      // The new digest is not always computed by Renovate. When the release
+      // ships a checksum file such as SHA256SUMS, as the Java distribution
+      // does, Renovate copies the line from that file instead of hashing the
+      // asset, so the digest is only as trustworthy as upstream's checksum
+      // file. Either way the build refuses an asset that does not match the
+      // pin, so a wrong digest fails the pull request rather than shipping.
+      //
+      // Each line is its own dependency, which is why the annotation and the
+      // tag repeat for every asset.
+      customType: "regex",
+      managerFilePatterns: ["/^packaging/common/.*/release\\.txt$/"],
+      matchStrings: [
+        "#\\s*renovate:\\s*datasource=(?<datasource>github-release-attachments)\\s+depName=(?<depName>\\S+)\\s*\\n(?<currentValue>\\S+)[ \\t]+(?<currentDigest>[0-9a-f]{64})[ \\t]+\\S+",
+      ],
+    },
+    {
+      // The revision of each component built from source: the injector and
+      // ruby. This matches only a version tag, the form both pins take.
+      customType: "regex",
+      managerFilePatterns: ["/^packaging/common/.*/git-ref\\.txt$/"],
+      matchStrings: [
+        "#\\s*renovate:\\s*datasource=(?<datasource>\\S+)\\s+depName=(?<depName>\\S+)[\\s\\S]*?\\n(?<currentValue>v?\\d+\\.\\d+\\.\\d+)\\s*$",
+      ],
+    },
+    {
+      // Go tools run with `go run module/cmd@version` in workflows, which no
+      // built-in manager reads. The version must follow the annotated line.
+      customType: "regex",
+      managerFilePatterns: ["/^\\.github/workflows/.+\\.ya?ml$/"],
+      matchStrings: [
+        "#\\s*renovate:\\s*datasource=(?<datasource>go)\\s+depName=(?<depName>\\S+)\\s*\\n[^\\n]*?@(?<currentValue>v\\d+\\.\\d+\\.\\d+)",
+      ],
+    },
+  ],
+
+  packageRules: [
+    {
+      // A rollback pin such as v1.0.0+really0.9.0 names no real release, so
+      // the asset lookup 404s and Renovate would propose the next tag without
+      // its digests. Leave such a pin alone until a person moves it forward;
+      // see docs/rollback.md.
+      matchDatasources: ["github-release-attachments"],
+      matchCurrentValue: "/\\+really/",
+      enabled: false,
+    },
+    {
+      // A distribution bump changes what the package contains, so it is its own
+      // pull request and its own CI run -- including the end-to-end suites,
+      // which are the only thing that proves the new distribution still works
+      // under the injector.
+      matchFileNames: ["packaging/common/**"],
+      groupName: null,
+      commitMessagePrefix: "deps(packaging):",
+      addLabels: ["distribution"],
+      dependencyDashboardApproval: true,
+      dependencyDashboardCategory: "Distribution pins, held until the first successful production publish",
+    },
+    {
+      // Actions and Go dependencies are noise by comparison; batching them
+      // keeps the review load proportional to the risk.
+      matchManagers: ["github-actions"],
+      groupName: "GitHub Actions",
+    },
+    {
+      matchManagers: ["gomod"],
+      groupName: "Go dependencies",
+    },
+    {
+      // The builder is pinned to a commit because the newest upstream release
+      // predates the API this repository needs. It gets its own pull request
+      // rather than riding along with the Go group: a builder change alters how
+      // every package is assembled, so it is worth reviewing on its own and
+      // running the full suite against.
+      matchPackageNames: ["github.com/open-telemetry/opentelemetry-packaging"],
+      groupName: null,
+      addLabels: ["builder"],
+    },
+  ],
+
+  // Security fixes already skip the schedule and the concurrency limits, which
+  // is Renovate's default for vulnerability alerts, so only the label is set.
+  vulnerabilityAlerts: {
+    labels: ["security"],
+  },
+}

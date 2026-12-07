@@ -1,0 +1,6 @@
+# The opentelemetry-java-distribution release this package is built from, and
+# the SHA-256 of its agent jar. Renovate updates the tag and the digest
+# together; the build refuses a jar that does not match.
+#
+# renovate: datasource=github-release-attachments depName=dash0hq/opentelemetry-java-distribution
+v0.3.0 e6144a2f615409230c425ea8a7eaae7d22e3447184155e9a97ebf445a5544d6d javaagent

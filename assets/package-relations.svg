@@ -1,0 +1,69 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1400 330" width="1400" height="330" role="img" aria-labelledby="title desc">
+  <title id="title">How the Dash0 Linux packages depend on each other</title>
+  <desc id="desc">dash0-opentelemetry ships only a README and package relations. It depends on dash0-injector and dash0-keyring, and recommends the .NET, Java, Node.js, Python and Ruby automatic instrumentation packages.</desc>
+  <style>
+    .box { fill: #12161f; stroke: #3b4250; stroke-width: 2; }
+    .top { fill: #1c1612; stroke: #f26b3a; stroke-width: 2.5; }
+    .line { fill: none; stroke: #8a93a3; stroke-width: 2; }
+    .arrow { fill: #8a93a3; }
+    .name { fill: #e8eaee; font: 600 15px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    .title { fill: #e8eaee; font: 600 22px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    .dim { fill: #9aa3b2; font: 15px system-ui, -apple-system, "Segoe UI", sans-serif; }
+    .kicker { font: 700 12px system-ui, -apple-system, "Segoe UI", sans-serif; letter-spacing: 0.12em; }
+    .depends { fill: #f26b3a; }
+    .recommends { fill: #9aa3b2; }
+  </style>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path class="arrow" d="M 0 0 L 10 5 L 0 10 z" />
+    </marker>
+  </defs>
+
+  <!-- The metapackage: a README and a set of relations, nothing else. -->
+  <rect class="top" x="510" y="8" width="380" height="92" rx="12" />
+  <text class="title" x="700" y="48" text-anchor="middle">dash0-opentelemetry</text>
+  <text class="dim" x="700" y="78" text-anchor="middle">a README and package relations</text>
+
+  <path class="line" d="M 700 100 V 140 M 94 140 H 1306" />
+  <path class="line" d="M 94 140 V 190" marker-end="url(#arrow)" />
+  <path class="line" d="M 296 140 V 190" marker-end="url(#arrow)" />
+  <path class="line" d="M 498 140 V 190" marker-end="url(#arrow)" />
+  <path class="line" d="M 700 140 V 190" marker-end="url(#arrow)" />
+  <path class="line" d="M 902 140 V 190" marker-end="url(#arrow)" />
+  <path class="line" d="M 1104 140 V 190" marker-end="url(#arrow)" />
+  <path class="line" d="M 1306 140 V 190" marker-end="url(#arrow)" />
+
+  <!-- The packages that ship files. -->
+  <rect class="box" x="1" y="196" width="186" height="120" rx="12" />
+  <text class="kicker depends" x="94" y="228" text-anchor="middle">DEPENDS</text>
+  <text class="name" x="94" y="272" text-anchor="middle">dash0-injector</text>
+
+  <rect class="box" x="203" y="196" width="186" height="120" rx="12" />
+  <text class="kicker depends" x="296" y="228" text-anchor="middle">DEPENDS</text>
+  <text class="name" x="296" y="272" text-anchor="middle">dash0-keyring</text>
+
+  <rect class="box" x="405" y="196" width="186" height="120" rx="12" />
+  <text class="kicker recommends" x="498" y="228" text-anchor="middle">RECOMMENDS</text>
+  <text class="name" x="498" y="264" text-anchor="middle">dash0-dotnet-</text>
+  <text class="name" x="498" y="288" text-anchor="middle">autoinstrumentation</text>
+
+  <rect class="box" x="607" y="196" width="186" height="120" rx="12" />
+  <text class="kicker recommends" x="700" y="228" text-anchor="middle">RECOMMENDS</text>
+  <text class="name" x="700" y="264" text-anchor="middle">dash0-java-</text>
+  <text class="name" x="700" y="288" text-anchor="middle">autoinstrumentation</text>
+
+  <rect class="box" x="809" y="196" width="186" height="120" rx="12" />
+  <text class="kicker recommends" x="902" y="228" text-anchor="middle">RECOMMENDS</text>
+  <text class="name" x="902" y="264" text-anchor="middle">dash0-nodejs-</text>
+  <text class="name" x="902" y="288" text-anchor="middle">autoinstrumentation</text>
+
+  <rect class="box" x="1011" y="196" width="186" height="120" rx="12" />
+  <text class="kicker recommends" x="1104" y="228" text-anchor="middle">RECOMMENDS</text>
+  <text class="name" x="1104" y="264" text-anchor="middle">dash0-python-</text>
+  <text class="name" x="1104" y="288" text-anchor="middle">autoinstrumentation</text>
+
+  <rect class="box" x="1213" y="196" width="186" height="120" rx="12" />
+  <text class="kicker recommends" x="1306" y="228" text-anchor="middle">RECOMMENDS</text>
+  <text class="name" x="1306" y="264" text-anchor="middle">dash0-ruby-</text>
+  <text class="name" x="1306" y="288" text-anchor="middle">autoinstrumentation</text>
+</svg>

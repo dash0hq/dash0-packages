@@ -1,0 +1,87 @@
+.\" Copyright Dash0 Inc.
+.\" SPDX-License-Identifier: Apache-2.0
+.TH OPENTELEMETRY-INJECTOR 8 "@DATE@" "dash0-injector @VERSION@" "System Administration"
+.SH NAME
+opentelemetry-injector \- automatically instrument processes on a host
+.SH DESCRIPTION
+The
+.B dash0-injector
+package installs the OpenTelemetry injector: a shared library listed in
+.BR /etc/ld.so.preload ,
+which the dynamic linker loads into every process that starts. The library
+inspects the process and, when it recognises a supported runtime, sets the
+environment that runtime needs to load an auto-instrumentation agent.
+.PP
+It provides
+.BR opentelemetry-injector1 ,
+the same virtual package the upstream injector provides, and replaces that
+package. Only one provider can be installed at a time.
+.SH DIFFERENCE FROM THE UPSTREAM PACKAGE
+This is upstream's injector, built from the same source with one build option
+changed:
+.BR -Dallowed-env-var-prefixes .
+.PP
+The injector applies
+.B default_env.conf
+to instrumented processes, but only for variables whose names carry an allowed
+prefix, which is fixed when the library is compiled. Upstream's build allows
+.B OTEL_
+alone. This build allows
+.B OTEL_
+and
+.BR DASH0_ ,
+so the Dash0 distributions can be configured through the injector. With the
+upstream build they cannot: their settings are DASH0_-prefixed and never reach
+the process.
+.PP
+Nothing else differs. Same source commit, same configuration file names, same
+paths, same conf.d contract.
+.SH FILES
+.TP
+.B /usr/lib/opentelemetry/injector/libotelinject.so
+The preloaded library.
+.TP
+.B /etc/ld.so.preload
+Lists the library. The package adds its entry on install and removes it on
+uninstall, preserving any other entry.
+.TP
+.B /etc/opentelemetry/injector/injector.conf
+Points at the environment file and documents the conf.d settings.
+.TP
+.B /etc/opentelemetry/injector/default_env.conf
+Environment applied to every instrumented process.
+.TP
+.B /etc/opentelemetry/injector/conf.d/
+Drop-ins naming each language agent, one file per language, read in
+alphabetical order. Installed by the language packages.
+.SH DEACTIVATING
+Removing the package removes the
+.B /etc/ld.so.preload
+entry. To stop instrumenting without uninstalling, set
+.B DASH0_DISABLE=true
+in
+.BR default_env.conf ,
+or remove the relevant drop-in from
+.BR conf.d/ .
+.SH CAVEATS
+A process already running is unaffected; the library is loaded at process
+start. Statically linked binaries are never instrumented, because they do not
+consult the dynamic linker.
+.PP
+On an RPM system, installing this package over an already-installed
+.B opentelemetry-injector
+leaves
+.B /etc/ld.so.preload
+without an injector entry, so nothing is instrumented even though the
+transaction succeeded. rpm runs this package's install script before erasing
+the package it replaces, and that package's removal script strips the entry
+again. Remove
+.B opentelemetry-injector
+first, or repair afterwards with
+.BR "dnf reinstall dash0-injector" .
+DEB systems are not affected, because dpkg removes before it configures.
+.SH SEE ALSO
+.BR opentelemetry-nodejs (8),
+.BR ld.so (8)
+.PP
+https://github.com/open-telemetry/opentelemetry-injector

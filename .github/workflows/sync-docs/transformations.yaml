@@ -1,0 +1,180 @@
+# Transformations applied to the package docs in packaging/common before they
+# are copied to the Dash0 documentation repository (see
+# .github/workflows/sync-docs-to-website.yml).
+#
+# Edit this file whenever the required modifications change, or whenever a
+# package README is added or removed. The coverage block below fails the sync,
+# including the dry run in CI, when a README matches packaging/common/*/README.md
+# and has no files entry.
+#
+# Paths:
+#
+# - source  relative to packaging/common, the action's source-root.
+# - target  relative to the target directory in the documentation repository,
+#           which the SYNC_DOCUMENTATION_TARGET_DIRECTORY secret supplies.
+#
+# Every page lands in linux-packages/, as a sibling of the others. The overview
+# (packaging/common/README.md) becomes linux-packages/overview.md and each
+# package README becomes linux-packages/<component>.md.
+#
+# The package READMEs are also installed into the packages, under
+# /usr/share/doc/<package>/README.md, so anything that only makes sense on the
+# website is changed here and not in the READMEs.
+#
+# The transformation types and the frontmatter generation are described in
+# https://github.com/dash0hq/sync-docs-action/blob/main/docs/transformation-engine.md
+#
+# Images: a synced page may only link an image that an assets entry at the end
+# of this file copies next to the pages, or the sync fails, dry runs included.
+# Adding an image to a README therefore takes an assets entry and a link
+# rewrite. See the "Assets" section of transformation-engine.md.
+
+common:
+  - description: remove the leading top-level heading (the frontmatter title replaces it)
+    type: replace-regex
+    find: '^#\s+[^\n]*\n'
+    replace: ''
+  - description: >-
+      turn links to docs on the Dash0 website into internal links; the READMEs
+      link the absolute URL so the links also work on GitHub and on the host.
+      Not required: most pages have no such link
+    type: replace-regex
+    find: '\]\(https://www\.dash0\.com/docs/'
+    replace: '](/docs/'
+    required: false
+  - description: >-
+      rewrite links from one package README to another
+      (../keyring/README.md#rotation) to the sibling page (keyring#rotation),
+      which the automatic README.md rewrite would turn into links to overview.
+      Not required: only the package pages with a Dependencies table have such
+      links
+    type: replace-regex
+    find: '\]\(\.\./([a-z]+)/README\.md'
+    replace: '](\1'
+    required: false
+  - description: mark the pages as generated from this repository, like the distribution pages
+    type: prepend
+    content: |
+      <small>**Note:** This page is auto-generated from the [dash0-packages](https://github.com/dash0hq/dash0-packages) repository.</small>
+
+coverage:
+  include:
+    - README.md
+    - '*/README.md'
+  ignore: []
+
+# The pages sit in the OpenTelemetry section of the docs, directly after the
+# "Dash0 Distributions" group. The website sorts nav fragments by order, then
+# by id, and appends each to the children of its parent in that order. The
+# distributions fragment is order 66 with id opentelemetry-distributions, and
+# the semantic conventions fragment is order 66 with id semconvs, so order 66
+# and an id between the two puts this group between them.
+#
+# pathPrefix is the path from the website's docs content root to
+# SYNC_DOCUMENTATION_TARGET_DIRECTORY, which therefore has to be the
+# dash0/opentelemetry directory under that root, or every nav link is broken.
+nav:
+  target: linux-packages/nav.json
+  order: 66
+  id: opentelemetry-linux-packages
+  parentPath: OpenTelemetry
+  title: Dash0 Linux Packages
+  pathPrefix: dash0/opentelemetry
+
+files:
+  - source: README.md
+    target: linux-packages/overview.md
+    title: Overview
+    description: Automatically instrument processes on a Linux host with the Dash0 OpenTelemetry distributions, installed as DEB and RPM packages.
+    tags:
+      - auto-instrumentation
+      - opentelemetry-instrumentation
+    transformations:
+      - description: >-
+          rewrite links to the metapackage README, whose page is named after
+          the package (dash0-opentelemetry) and not after its directory
+        type: replace-regex
+        find: '\]\(opentelemetry/README\.md'
+        replace: '](dash0-opentelemetry'
+      - description: >-
+          rewrite links to the package READMEs (dotnet/README.md#anchor) to the
+          sibling pages (dotnet#anchor); the automatic README.md rewrite would
+          otherwise turn them into links to overview
+        type: replace-regex
+        find: '\]\(([a-z]+)/README\.md'
+        replace: '](\1'
+      - description: >-
+          point the package diagram at the copy the assets block puts next to
+          the pages, with the dimensions the website's image component needs
+        type: replace-regex
+        find: '\]\(\.\./\.\./assets/package-relations\.svg\)'
+        replace: '](./assets/package-relations.svg?w=1400&h=330)'
+
+  - source: opentelemetry/README.md
+    target: linux-packages/dash0-opentelemetry.md
+    title: Metapackage
+    description: The package to install to instrument a Linux host with Dash0; it pulls in the injector, the keyring and the language packages.
+    tags:
+      - auto-instrumentation
+      - opentelemetry-instrumentation
+
+  - source: keyring/README.md
+    target: linux-packages/keyring.md
+    title: Keyring and Repository Setup
+    navTitle: Keyring
+    description: Add the Dash0 package repository to a host, and how the signing certificate is installed and rotated.
+
+  - source: injector/README.md
+    target: linux-packages/injector.md
+    title: Injector
+    description: The OpenTelemetry injector, built so the Dash0 distributions can be configured through it.
+    tags:
+      - auto-instrumentation
+
+  - source: dotnet/README.md
+    target: linux-packages/dotnet.md
+    title: .NET
+    description: The Dash0 distribution of the OpenTelemetry .NET automatic instrumentation, as a DEB and RPM package.
+    tags:
+      - auto-instrumentation
+      - opentelemetry-instrumentation
+
+  - source: java/README.md
+    target: linux-packages/java.md
+    title: Java
+    description: The Dash0 distribution of the OpenTelemetry Java agent, as a DEB and RPM package.
+    tags:
+      - auto-instrumentation
+      - opentelemetry-instrumentation
+
+  - source: nodejs/README.md
+    target: linux-packages/nodejs.md
+    title: Node.js
+    description: The Dash0 distribution of the OpenTelemetry Node.js SDK, as a DEB and RPM package.
+    tags:
+      - auto-instrumentation
+      - opentelemetry-instrumentation
+
+  - source: python/README.md
+    target: linux-packages/python.md
+    title: Python
+    description: The Dash0 distribution of the OpenTelemetry Python SDK, as a DEB and RPM package.
+    tags:
+      - auto-instrumentation
+      - opentelemetry-instrumentation
+
+  - source: ruby/README.md
+    target: linux-packages/ruby.md
+    title: Ruby
+    description: The Dash0 distribution of the OpenTelemetry Ruby SDK, as a DEB and RPM package.
+    tags:
+      - auto-instrumentation
+      - opentelemetry-instrumentation
+
+# Images the pages show. They live in assets/ at the root of this repository,
+# not under packaging/common, whose contents go into the packages. Each one is
+# copied unchanged to linux-packages/assets/, next to the pages, where the
+# website serves an image a page links to with a ./ path.
+assets:
+  - source: ../../assets/package-relations.svg
+    target: linux-packages/assets/package-relations.svg

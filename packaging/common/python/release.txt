@@ -1,0 +1,2 @@
+# renovate: datasource=pypi depName=dash0-opentelemetry
+0.4.1

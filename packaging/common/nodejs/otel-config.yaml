@@ -1,0 +1,102 @@
+# Copyright Dash0 Inc.
+# SPDX-License-Identifier: Apache-2.0
+
+## OpenTelemetry declarative configuration for the Dash0 Node.js
+## auto-instrumentation package.
+## See: https://opentelemetry.io/docs/languages/sdk-configuration/declarative-configuration/
+##
+## The Dash0 distribution reads this file whenever OTEL_CONFIG_FILE is unset,
+## so it configures every injected Node.js process by default. To use a copy
+## adapted to your needs instead, point OTEL_CONFIG_FILE at it in
+## /etc/opentelemetry/injector/default_env.conf.
+##
+## It lists the Dash0 distribution's resource detectors (dash0_*). Only this
+## package knows them; upstream's SDK refuses to start from a file that lists
+## them. The upstream opentelemetry-nodejs-autoinstrumentation package ships its
+## own file at this path, but reads it only when OTEL_CONFIG_FILE names it.
+## Should you switch to the upstream package after editing this file, so that
+## the package manager keeps your copy, remove the dash0_* detectors from it.
+##
+## With a configuration file in effect, the SDK ignores all other OTEL_*
+## environment variables as direct configuration. The environment-variable
+## interpolations below deliberately keep consuming the variables the injector
+## injects, so default_env.conf remains the single source of endpoint and
+## credentials either way.
+##
+## Every interpolation carries a default so the file is valid as shipped.
+##
+## Declarative configuration requires Node.js 18.19.0 or later, excluding
+## 20.0.0 to 20.5.1. On older versions the distribution ignores this file and
+## configures itself from the environment.
+
+file_format: "1.0"
+
+propagator:
+  # X-Ray comes last so its context wins when both headers carry a parent.
+  # OTEL_PROPAGATORS does not apply with this file; edit this list instead.
+  composite:
+    - tracecontext: {}
+    - baggage: {}
+    - xray: {}
+
+resource:
+  # Node.js cannot name the container detector in a configuration file yet, so
+  # container.id is only detected without one.
+  detection/development:
+    detectors:
+      # host.* and os.* attributes.
+      - host: {}
+      # process.* attributes.
+      - process: {}
+      # service.instance.id, and service.name from OTEL_SERVICE_NAME.
+      - service: {}
+      # telemetry.distro.name and telemetry.distro.version.
+      - dash0_distribution: {}
+      # Without any other service.name, service.name and service.version from
+      # the application's package.json rather than unknown_service. Set
+      # DASH0_AUTOMATIC_SERVICE_NAME=false to turn this off.
+      - dash0_service_name: {}
+      # k8s.pod.uid, when running in Kubernetes.
+      - dash0_kubernetes: {}
+  # attributes_list accepts the OTEL_RESOURCE_ATTRIBUTES wire format as-is, so
+  # resource attributes injected via default_env.conf keep applying, service.name
+  # included. This is also how the dash0.package.* attributes that this
+  # package's register.js adds reach the resource. A service.name set here takes
+  # precedence over OTEL_SERVICE_NAME, unlike without a configuration file.
+  attributes_list: ${OTEL_RESOURCE_ATTRIBUTES:-}
+
+tracer_provider:
+  processors:
+    - batch:
+        exporter:
+          otlp_http:
+            # Unlike OTEL_EXPORTER_OTLP_ENDPOINT, declarative endpoints are
+            # full per-signal URLs. The path is appended as-is, so set
+            # OTEL_EXPORTER_OTLP_ENDPOINT without a trailing slash.
+            endpoint: ${OTEL_EXPORTER_OTLP_ENDPOINT:-http://localhost:4318}/v1/traces
+            # headers_list accepts the OTEL_EXPORTER_OTLP_HEADERS wire format
+            # (comma-separated, percent-encoded) as-is.
+            headers_list: ${OTEL_EXPORTER_OTLP_HEADERS:-}
+            compression: ${OTEL_EXPORTER_OTLP_COMPRESSION:-none}
+
+meter_provider:
+  readers:
+    - periodic:
+        # The SDK substitutes its own defaults for these when the file omits
+        # them, so they are interpolated to keep OTEL_METRIC_EXPORT_* working.
+        interval: ${OTEL_METRIC_EXPORT_INTERVAL:-60000}
+        timeout: ${OTEL_METRIC_EXPORT_TIMEOUT:-30000}
+        exporter:
+          otlp_http:
+            endpoint: ${OTEL_EXPORTER_OTLP_ENDPOINT:-http://localhost:4318}/v1/metrics
+            headers_list: ${OTEL_EXPORTER_OTLP_HEADERS:-}
+            compression: ${OTEL_EXPORTER_OTLP_COMPRESSION:-none}
+
+logger_provider:
+  processors:
+    - batch:
+        exporter:
+          otlp_http:
+            endpoint: ${OTEL_EXPORTER_OTLP_ENDPOINT:-http://localhost:4318}/v1/logs
+            headers_list: ${OTEL_EXPORTER_OTLP_HEADERS:-}
+            compression: ${OTEL_EXPORTER_OTLP_COMPRESSION:-none}

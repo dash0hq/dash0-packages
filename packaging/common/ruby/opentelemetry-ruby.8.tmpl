@@ -1,0 +1,179 @@
+.\" Copyright Dash0 Inc.
+.\" SPDX-License-Identifier: Apache-2.0
+.TH OPENTELEMETRY-RUBY 8 "@DATE@" "dash0-ruby-autoinstrumentation @VERSION@" "System Administration"
+.SH NAME
+opentelemetry-ruby \- Dash0 OpenTelemetry auto-instrumentation for Ruby
+.SH DESCRIPTION
+The
+.B dash0-ruby-autoinstrumentation
+package installs the Dash0 distribution of the OpenTelemetry Ruby SDK,
+together with the drop-in configuration that lets the OpenTelemetry injector
+load it into Ruby processes.
+.PP
+It provides
+.BR opentelemetry-ruby-autoinstrumentation1 .
+Only one provider can be installed at a time.
+.PP
+Instrumentation is applied by the
+.BR opentelemetry-injector (8)
+package, which preloads a shared library that adds
+.B -r
+with the bundled entry file to
+.B RUBYOPT
+for processes it instruments, and points
+.B OTEL_RUBY_ADDITIONAL_GEM_PATH
+at the bundled gems. Installing this package alone instruments nothing; the
+injector is what activates it.
+.SH FILES
+.TP
+.B /usr/lib/opentelemetry/ruby/glibc
+The bundled Dash0 distribution and its dependencies.
+.TP
+.B /usr/lib/opentelemetry/ruby/glibc/opentelemetry-auto-instrumentation.rb
+Entry point required at interpreter startup.
+.TP
+.B /etc/opentelemetry/injector/conf.d/ruby.conf
+Tells the injector where the tree lives. Managed by this package; put local
+overrides in a file that sorts later, such as
+.BR zz-local-ruby.conf .
+The value is a prefix: the injector appends
+.B /glibc
+to it.
+.TP
+.B /etc/opentelemetry/ruby/otel-config.yaml
+Declarative configuration, used when
+.B OTEL_CONFIG_FILE
+is unset.
+.TP
+.B /etc/opentelemetry/injector/default_env.conf
+Environment applied to every instrumented process. Owned by the injector
+package, and where this package's configuration is set.
+.SH CONFIGURATION
+Configuration is by environment variable, set in
+.BR default_env.conf .
+The injector forwards only variables whose names carry an allowed prefix,
+fixed when the injector was compiled. The
+.B dash0-injector
+package allows
+.B OTEL_
+and
+.BR DASH0_ ;
+upstream's
+.B opentelemetry-injector
+allows only
+.BR OTEL_ .
+.TP
+.B OTEL_EXPORTER_OTLP_ENDPOINT
+Where telemetry is sent. The entry file copies it to
+.B DASH0_OTEL_COLLECTOR_BASE_URL
+when that is unset and no configuration file is used, which is what makes it
+configurable through either injector.
+.TP
+.B OTEL_EXPORTER_OTLP_HEADERS
+Comma-separated headers, used for the Dash0 authorization token and dataset.
+.TP
+.B OTEL_SERVICE_NAME
+Service name reported for the process.
+.TP
+.B OTEL_CONFIG_FILE
+Path to an OpenTelemetry declarative configuration file. When unset,
+.B /etc/opentelemetry/ruby/otel-config.yaml
+is used if it exists. The file configures the SDK, and other
+.B OTEL_
+variables apply only where the file references them.
+.TP
+.B DASH0_OTEL_COLLECTOR_BASE_URL
+Read directly by the distribution and takes precedence over the bridged value.
+With a configuration file in effect, it sets
+.B OTEL_EXPORTER_OTLP_ENDPOINT
+when that is unset.
+.PP
+This package ships
+.BR /etc/opentelemetry/ruby/otel-config.yaml ,
+which the distribution reads whenever
+.B OTEL_CONFIG_FILE
+is unset. It interpolates the endpoint, headers, compression and resource
+attributes from the variables above, and reads the service name through the
+.B dash0_service_name
+detector, so
+.B default_env.conf
+stays the single place to set them. It also lists the Dash0 distribution's
+resource detectors,
+.BR dash0_distribution ,
+.B dash0_service_name
+and
+.BR dash0_kubernetes ,
+so the service name is still derived from the application.
+.PP
+The shipped file declares
+.BR tracecontext ,
+.B baggage
+and
+.B xray
+as the propagators, in that order, which is what the distribution defaults to.
+The composite extracts in order, and the last propagator that finds a valid
+context wins. With
+.B xray
+last, a request carrying both a
+.B traceparent
+and an
+.B X-Amzn-Trace-Id
+with a
+.B Parent
+continues the X-Ray trace. An
+.B X-Amzn-Trace-Id
+without a
+.BR Parent ,
+which an AWS load balancer adds to a request that arrived without one, is
+rejected by the X-Ray extractor, and the
+.B traceparent
+context is kept. On the way out, every propagator injects, so outgoing requests
+carry both headers. The
+.B xray
+name resolves to
+.BR OpenTelemetry::Propagator::XRay ,
+from the
+.B opentelemetry-propagator-xray
+gem the package ships.
+.B OTEL_PROPAGATORS
+does not apply while a configuration file is in effect; remove
+.B xray
+from the file's
+.B propagator
+list to turn X-Ray propagation off.
+.SH STARTUP CHECKS
+The distribution stands down, rather than failing, when it cannot safely
+instrument a process, and logs the reason to standard error. It stands down
+when the interpreter is older than Ruby 3.3, when the application already loads
+the OpenTelemetry SDK itself, and when no collector URL is set and no
+configuration file is in effect.
+.SH RESOURCE ATTRIBUTES
+Every instrumented process reports the package it came from, so telemetry can
+be correlated with a package upgrade:
+.TP
+.B dash0.package.name
+.BR dash0-ruby-autoinstrumentation .
+.TP
+.B dash0.package.version
+The installed package version, packaging revision included.
+.PP
+Both are set before the SDK starts, and anything set in
+.B default_env.conf
+overrides them. With a configuration file in effect, the shipped file carries
+them over through
+.BR attributes_list .
+When the distribution stands down, both are withdrawn again,
+so an application instrumented by something else is not labelled with this
+package.
+.SH VERSIONING
+The package version is the version of the bundled distribution followed by a
+packaging revision:
+.B 0.2.0-1
+is the first package built from distribution 0.2.0. On RPM distributions the
+revision is the
+.B Release
+field.
+.SH SEE ALSO
+.BR opentelemetry-injector (8)
+.PP
+https://github.com/dash0hq/opentelemetry-ruby-distribution

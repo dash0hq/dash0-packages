@@ -1,0 +1,4 @@
+# Packaging revision. Bump when shipping a new package built from the same
+# dash0-opentelemetry version: a changed entry file, a changed drop-in, a
+# changed resolution rule. Reset to 1 whenever the version changes.
+1

@@ -1,0 +1,9 @@
+# The opentelemetry-dotnet-distribution release this package is built from, and
+# the SHA-256 of the archive for each architecture. Renovate updates the tag and
+# the digest on each line together; the build refuses an archive that does not
+# match.
+#
+# renovate: datasource=github-release-attachments depName=dash0hq/opentelemetry-dotnet-distribution
+v1.1.3 73671aa535d4cef04ad7102c18a3aa0062db82c7681e4b2c6c161be88d0a457d linux-x64
+# renovate: datasource=github-release-attachments depName=dash0hq/opentelemetry-dotnet-distribution
+v1.1.3 0edcee39ff267f839ed3b4c4748ab41db98f5e8596306d3fd299e7351e71173f linux-arm64

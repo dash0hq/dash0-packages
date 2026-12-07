@@ -1,0 +1,384 @@
+# Copyright Dash0 Inc.
+# SPDX-License-Identifier: Apache-2.0
+
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GO_VERSION: "1.26.11"
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # Static checks. Cheapest feedback, so it gates nothing and runs first.
+  # ---------------------------------------------------------------------------
+  lint:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-go
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          build-cache-key: lint
+      - run: make lint
+
+  # Applies the doc transformations without opening a pull request, so a
+  # README edit that breaks one, or a new package README with no entry in
+  # .github/workflows/sync-docs/transformations.yaml, fails here instead of
+  # in the next full sync. Needs no secrets.
+  sync-docs-dry-run:
+    uses: ./.github/workflows/sync-docs-to-website.yml
+    with:
+      dry-run: true
+
+  unit:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-go
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          build-cache-key: unit
+      # Every package, so a new test package runs here without a workflow
+      # edit. The validate and end-to-end suites need built packages and sit
+      # behind build tags; they run in their own jobs.
+      - run: make test
+
+  # ---------------------------------------------------------------------------
+  # Reachability-based vulnerability scan. govulncheck reports only what this
+  # code actually calls, so it does not fail the build for a CVE in a code path
+  # nothing here reaches -- which is what makes it safe to gate on rather than
+  # advisory. It also covers the standard library, and most of what it found
+  # first time round was the Go toolchain rather than a dependency.
+  # ---------------------------------------------------------------------------
+  vuln:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-go
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          build-cache-key: vuln
+      # Pinned so a required check cannot change result without a commit here.
+      # renovate: datasource=go depName=golang.org/x/vuln
+      - run: go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 ./...
+
+  # ---------------------------------------------------------------------------
+  # A distribution bump resets the packaging revision to 1, because the revision
+  # counts packages built from one distribution version. Renovate updates
+  # release.txt, or git-ref.txt for a component built from source, and cannot
+  # touch revision.txt, so without this check the first
+  # package built from a new distribution ships labelled as the second -- a
+  # version that is wrong in a way nothing downstream can detect. A change to an
+  # asset digest alone changes the payload under the same version, so it raises
+  # the revision instead.
+  #
+  # Pull requests only: it compares against the base branch.
+  # ---------------------------------------------------------------------------
+  pins:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - shell: bash
+        # The base commit comes from the event payload, and there is no git
+        # fetch. The previous version ran `git fetch origin <base_ref>` and
+        # failed every time with:
+        #
+        #   fatal: could not read Username for 'https://github.com'
+        #
+        # because persist-credentials: false removes the auth header that
+        # actions/checkout used, so the working tree can no longer talk to the
+        # remote. Re-enabling credential persistence would fix it by leaving a
+        # usable token in the checkout, which is the thing this repository
+        # deliberately does not do.
+        #
+        # No fetch is needed anyway: fetch-depth: 0 already pulled the full
+        # history, so the base commit is present locally. Using the payload's
+        # base.sha is also more precise than a branch name, which can move
+        # while the job runs.
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          base="$BASE_SHA"
+
+          # Fail loudly rather than silently comparing against nothing, which
+          # is how this check would pass while verifying nothing at all.
+          if ! git cat-file -e "${base}^{commit}" 2>/dev/null; then
+            echo "::error::base commit ${base} is not present; checkout needs fetch-depth: 0"
+            exit 1
+          fi
+
+          # The version is the first field of every pin line; a release.txt
+          # that pins asset digests repeats it on each line.
+          # A file with no pin lines yields an empty version rather than a
+          # grep failure, which set -e would turn into a silent exit.
+          pinned_version() { { grep -vE '^\s*(#|$)' || true; } | awk '{print $1}' | sort -u | tr '\n' ' '; }
+          last_value() { grep -vE '^\s*(#|$)' | tail -1 | tr -d '[:space:]'; }
+          # Digests only: a label is a name this repository chooses, and
+          # renaming one changes nothing that ships.
+          pinned_digests() { { grep -vE '^\s*(#|$)' || true; } | awk 'NF == 3 {print $2}' | sort -u; }
+
+          failed=0
+          fork=$(git merge-base "$base" HEAD)
+          # A git-ref.txt holds one ref and no digests, so the same reads apply.
+          for pin in packaging/common/*/release.txt packaging/common/*/git-ref.txt; do
+            component=$(basename "$(dirname "$pin")")
+            file=$(basename "$pin")
+            revision="packaging/common/$component/revision.txt"
+            git diff --quiet "$fork" -- "$pin" && continue
+            value=$(last_value < "$revision")
+            was_version=$(git show "$fork:$pin" 2>/dev/null | pinned_version || true)
+            now_version=$(pinned_version < "$pin")
+            if [ -z "$now_version" ]; then
+              echo "::error file=$pin::$component: $file pins no version"
+              failed=1
+              continue
+            fi
+            if [ "$was_version" != "$now_version" ]; then
+              if [ "$value" != "1" ]; then
+                echo "::error file=$revision::$component: the version in $file changed in this pull request, so revision.txt must be reset to 1, but it is $value"
+                failed=1
+              else
+                echo "$component: $file version changed, revision.txt correctly reset to 1"
+              fi
+            else
+              # A digest that was pinned before is gone and a new one took its
+              # place: the payload changed under the same version, so it needs
+              # a new revision, not a reset one. A comment, a renamed label, a
+              # dropped asset line, or a digest pinned for the first time
+              # changes nothing that ships.
+              was_digests=$(git show "$fork:$pin" 2>/dev/null | pinned_digests || true)
+              now_digests=$(pinned_digests < "$pin")
+              gone=$(comm -23 <(printf '%s\n' "$was_digests" | grep . || true) <(printf '%s\n' "$now_digests" | grep . || true))
+              added=$(comm -13 <(printf '%s\n' "$was_digests" | grep . || true) <(printf '%s\n' "$now_digests" | grep . || true))
+              if [ -z "$gone" ] || [ -z "$added" ]; then
+                echo "$component: $file changed, but no pinned digest did"
+                continue
+              fi
+              was=$(git show "$fork:$revision" 2>/dev/null | last_value || true)
+              if ! [ "$value" -gt "${was:-0}" ] 2>/dev/null; then
+                echo "::error file=$revision::$component: $file changed a digest but not the version, so revision.txt must be raised above $was, but it is $value"
+                failed=1
+              else
+                echo "$component: digest changed, revision.txt raised from $was to $value"
+              fi
+            fi
+          done
+
+          certificate="repo/keys/dash0.asc"
+          keyring_release="packaging/common/keyring/release.txt"
+          if git diff --quiet "$base"...HEAD -- "$certificate"; then
+            echo "keyring: $certificate unchanged"
+          else
+            was=$(git show "$fork:$keyring_release" 2>/dev/null \
+              | grep -vE '^\s*(#|$)' | tail -1 | tr -d '[:space:]' || true)
+            now=$(grep -vE '^\s*(#|$)' "$keyring_release" | tail -1 | tr -d '[:space:]' || true)
+            if ! [ "$now" -gt "${was:-0}" ] 2>/dev/null; then
+              echo "::error file=$keyring_release::keyring: $certificate changed in this pull request, so the release number in $keyring_release must increase, but it went from ${was:-none} to ${now:-none}; without a higher version no host that already installed dash0-keyring upgrades to the new certificate"
+              failed=1
+            else
+              echo "keyring: $certificate changed, release number raised from ${was:-none} to $now"
+            fi
+          fi
+
+          exit $failed
+
+  # ---------------------------------------------------------------------------
+  # Build every package, then assert against the artifacts.
+  #
+  # Native runners per architecture rather than QEMU: the Python package
+  # resolves architecture-specific wheels and the injector is compiled, so
+  # emulation would be both slow and a different code path from what ships.
+  # ---------------------------------------------------------------------------
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-go
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          build-cache-key: build-${{ matrix.arch }}
+
+      # Python resolution needs pip; the injector build downloads its own
+      # pinned Zig, so nothing else is required.
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.12"
+
+      # The Zig download is 50 MB from ziglang.org, which can be slow enough to
+      # exceed the build's download timeout. The injector checkout pins the Zig
+      # version, so the injector pin keys the cache. The build verifies the
+      # tarball's SHA-256 only when it downloads, so publish.yml does not
+      # restore this cache. actions/cache has no expiry setting: GitHub evicts
+      # an entry after 7 days without access, or earlier once the repository's
+      # caches exceed their size limit, and the next run downloads Zig again.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: build/toolchains
+          key: toolchains-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('packaging/common/injector/git-ref.txt') }}
+
+      # The build fetches release assets from the distribution repositories
+      # through the GitHub API. Unauthenticated that is 60 requests per hour
+      # per runner IP, which a few re-runs exhaust -- and the failure is an
+      # HTTP 403 on a public repository, which reads like a permissions
+      # problem rather than a rate limit. The token raises the ceiling and
+      # needs no extra scope: the job already has contents: read.
+      - run: make packages ARCH=${{ matrix.arch }} FORMAT=all
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      # Architecture-independent packages come out of every build under the same
+      # name, but not byte for byte the same. validate merges the artifacts into
+      # one directory, where two of them would collide, so upload them once.
+      - if: matrix.arch != 'amd64'
+        run: rm -f build/packages/*_all.deb build/packages/*.noarch.rpm
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: packages-${{ matrix.arch }}
+          path: build/packages/
+          if-no-files-found: error
+          retention-days: 7
+
+  # ---------------------------------------------------------------------------
+  # Read the finished packages back and assert what they should be: identity,
+  # the version against the pins, the vendor relations, payload layout, and
+  # that both formats carry the same file list.
+  #
+  # Its own job, downloading every architecture, because the suite asserts the
+  # whole matrix at once -- "no package built for this arch" is one of the
+  # things it is there to catch, and it has caught it. Running it inside a
+  # per-arch build job would make that assertion fire on every green build
+  # instead, so the check would have to be weakened to the arch at hand and
+  # would stop covering the gap it exists for.
+  # ---------------------------------------------------------------------------
+  validate:
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-go
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          build-cache-key: validate
+
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          pattern: packages-*
+          merge-multiple: true
+          path: build/packages
+
+      - run: make validate
+
+  verify-signing:
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: packages-amd64
+          path: build/packages
+
+      - name: Check that the arch-independent packages arrived
+        run: ls build/packages/*_all.deb build/packages/*.noarch.rpm
+
+      - run: make verify-signing ARCH=amd64
+
+  verify-signing-arm64:
+    needs: build
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          pattern: packages-*
+          merge-multiple: true
+          path: build/packages
+
+      - name: Check that the arch-independent packages arrived
+        run: ls build/packages/*_all.deb build/packages/*.noarch.rpm
+
+      - run: make verify-signing ARCH=arm64
+
+  # ---------------------------------------------------------------------------
+  # End-to-end: install the packages into real base images through apt and dnf,
+  # let the injector activate them, and assert on telemetry arriving at an OTLP
+  # sink on the host. Nothing is asserted from inside the container.
+  #
+  # Both architectures, on native runners like the build job, so no arm64
+  # package reaches a release without ever having been installed.
+  # ---------------------------------------------------------------------------
+  e2e:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [dotnet, java, nodejs, opentelemetry, python, ruby, userdata]
+        arch: [amd64, arm64]
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-go
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          build-cache-key: e2e-${{ matrix.suite }}-${{ matrix.arch }}
+
+      # Reuse the built packages rather than rebuilding them, so the artifacts
+      # under test are the ones the build job produced and validated. Every
+      # architecture is merged in, because arch-independent packages are only
+      # uploaded with amd64; the local repositories index each arch separately.
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          pattern: packages-*
+          merge-multiple: true
+          path: build/packages
+
+      - run: make e2e-${{ matrix.suite }} ARCH=${{ matrix.arch }}

@@ -1,0 +1,4 @@
+# The version dash0-opentelemetry reports. It bundles no distribution, so this
+# is a plain integer, raised by hand when the set of packages it pulls in
+# changes. See README.md.
+1

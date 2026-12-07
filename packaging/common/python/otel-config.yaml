@@ -1,0 +1,146 @@
+# Copyright Dash0 Inc.
+# SPDX-License-Identifier: Apache-2.0
+
+## OpenTelemetry declarative configuration for the Dash0 Python
+## auto-instrumentation package.
+## See: https://opentelemetry.io/docs/languages/sdk-configuration/declarative-configuration/
+##
+## The Dash0 Python distribution configures the SDK from this file whenever
+## OTEL_CONFIG_FILE is unset or empty, so this file is the default
+## configuration of every injected Python process. To use a copy adapted to
+## your needs instead, append to /etc/opentelemetry/injector/default_env.conf:
+##
+##   OTEL_CONFIG_FILE=/path/to/your/otel-config.yaml
+##
+## The exporters below speak OTLP over HTTP only. OTEL_EXPORTER_OTLP_PROTOCOL
+## is not read, and a collector base URL on the OTLP/gRPC port 4317 receives
+## HTTP requests it cannot answer: point DASH0_OTEL_COLLECTOR_BASE_URL or
+## OTEL_EXPORTER_OTLP_ENDPOINT at the collector's OTLP/HTTP port, 4318 by
+## default, or use a copy with otlp_grpc exporters.
+##
+## This file follows the one the Dash0 Node.js package ships, at the
+## corresponding path, with the differences called out in the comments below.
+## It lists the Dash0 distribution's resource detectors (dash0_*). Only this
+## package knows them; a process reading a file that names them without it
+## fails to start, with
+##
+##   ConfigurationError: Plugin 'dash0_distribution' not found in group
+##   'opentelemetry_resource_detector'. Make sure the package providing this
+##   plugin is installed.
+##
+## Should you switch to the upstream package after editing this file, so that
+## the package manager keeps your copy, remove the dash0_* detectors from it.
+##
+## The host and process detectors the Node.js file lists are absent here. The
+## Python distribution does not detect those attributes on the environment
+## path either, so listing them would make this file widen the resource
+## rather than preserve it. Add them if you want them.
+##
+## Once a configuration file is in effect, the SDK stops reading the OTEL_*
+## environment variables for every setting this file names, the per-signal
+## endpoint variables included: OTEL_EXPORTER_OTLP_TRACES_ENDPOINT no longer
+## moves the trace exporter.
+##
+## A setting this file omits is not reliably left to its environment variable.
+## What decides it is whether the configuration layer hands the SDK object a
+## None for that setting or substitutes a default of its own first. Where it
+## passes None through, the SDK reads the variable itself, which is what
+## happens for the OTLP exporters' timeout and for all four OTEL_BSP_*
+## settings. Where it substitutes, the variable is discarded before the SDK
+## ever sees it, which is what happens for the periodic metric reader's
+## interval and timeout and for all four OTEL_BLRP_* settings.
+##
+## Every setting of that second kind is therefore named below, interpolating
+## the variable the SDK would otherwise have read, so OTEL_METRIC_EXPORT_*
+## and OTEL_BLRP_* keep working exactly as they do with no configuration file.
+## The batch span processor names none of them, because OTEL_BSP_* already
+## reaches the SDK on its own and interpolating it would add nothing.
+##
+## The environment-variable
+## interpolations below deliberately keep consuming the variables the injector
+## and the distribution inject, so default_env.conf remains the single source
+## of endpoint and credentials either way.
+##
+## Every interpolation carries a default so the file is valid as shipped.
+
+file_format: "1.0"
+
+# The distribution's default without a configuration file. The order matters:
+# the composite extracts in order and the last valid context wins, so an
+# incoming X-Amzn-Trace-Id with a Parent takes precedence over traceparent.
+propagator:
+  composite:
+    - tracecontext: {}
+    - baggage: {}
+    - xray: {}
+
+resource:
+  detection/development:
+    detectors:
+      # telemetry.distro.name and telemetry.distro.version.
+      - dash0_distribution: {}
+      # service.instance.id, and service.name from OTEL_SERVICE_NAME. Without
+      # OTEL_SERVICE_NAME, service.name is derived from the entrypoint script
+      # rather than left at the unknown_service placeholder. Set
+      # DASH0_AUTOMATIC_SERVICE_NAME=false to turn that fallback off.
+      #
+      # It already includes the upstream service detector, so that one is not
+      # listed as well.
+      - dash0_service_name: {}
+      # k8s.pod.uid, when running in Kubernetes.
+      - dash0_kubernetes: {}
+  # attributes_list accepts the OTEL_RESOURCE_ATTRIBUTES wire format as-is, so
+  # resource attributes injected via default_env.conf keep applying, as do the
+  # ones the distribution writes there itself. Entries here rank above every
+  # detector, so a service.name arriving this way wins over the fallback.
+  #
+  # Unlike the Node.js file, there is no attributes entry pinning service.name
+  # to ${OTEL_SERVICE_NAME:-unknown_service}. Declared attributes outrank
+  # detected ones, so such an entry would overwrite what dash0_service_name
+  # found and leave every unnamed process called unknown_service.
+  attributes_list: ${OTEL_RESOURCE_ATTRIBUTES:-}
+
+tracer_provider:
+  # The distribution's default without a configuration file, so an incoming
+  # trace context cannot decide whether this process is traced. Without it, the
+  # configuration layer falls back to parent_based with an always_on root.
+  sampler:
+    always_on: {}
+  processors:
+    - batch:
+        exporter:
+          # otlp_http resolves to the distribution's pure-Python OTLP exporter,
+          # which is what keeps the injected tree free of compiled extensions.
+          otlp_http:
+            # Unlike OTEL_EXPORTER_OTLP_ENDPOINT, declarative endpoints are
+            # full per-signal URLs. The path is appended as-is, so set
+            # OTEL_EXPORTER_OTLP_ENDPOINT without a trailing slash.
+            endpoint: ${OTEL_EXPORTER_OTLP_ENDPOINT:-http://localhost:4318}/v1/traces
+            # headers_list accepts the OTEL_EXPORTER_OTLP_HEADERS wire format
+            # (comma-separated, percent-encoded) as-is.
+            headers_list: ${OTEL_EXPORTER_OTLP_HEADERS:-}
+            compression: ${OTEL_EXPORTER_OTLP_COMPRESSION:-none}
+
+meter_provider:
+  readers:
+    - periodic:
+        interval: ${OTEL_METRIC_EXPORT_INTERVAL:-60000}
+        timeout: ${OTEL_METRIC_EXPORT_TIMEOUT:-30000}
+        exporter:
+          otlp_http:
+            endpoint: ${OTEL_EXPORTER_OTLP_ENDPOINT:-http://localhost:4318}/v1/metrics
+            headers_list: ${OTEL_EXPORTER_OTLP_HEADERS:-}
+            compression: ${OTEL_EXPORTER_OTLP_COMPRESSION:-none}
+
+logger_provider:
+  processors:
+    - batch:
+        schedule_delay: ${OTEL_BLRP_SCHEDULE_DELAY:-1000}
+        export_timeout: ${OTEL_BLRP_EXPORT_TIMEOUT:-30000}
+        max_queue_size: ${OTEL_BLRP_MAX_QUEUE_SIZE:-2048}
+        max_export_batch_size: ${OTEL_BLRP_MAX_EXPORT_BATCH_SIZE:-512}
+        exporter:
+          otlp_http:
+            endpoint: ${OTEL_EXPORTER_OTLP_ENDPOINT:-http://localhost:4318}/v1/logs
+            headers_list: ${OTEL_EXPORTER_OTLP_HEADERS:-}
+            compression: ${OTEL_EXPORTER_OTLP_COMPRESSION:-none}

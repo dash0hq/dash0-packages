@@ -1,0 +1,5 @@
+# renovate: datasource=github-tags depName=open-telemetry/opentelemetry-injector
+#
+# The opentelemetry-injector revision built into this package: a tag, a branch,
+# or a full 40-character commit id. Prefer a tag.
+v0.12.1

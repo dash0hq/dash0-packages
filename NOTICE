@@ -1,0 +1,35 @@
+dash0-packages
+Copyright Dash0 Inc.
+
+This product includes software developed at the OpenTelemetry project
+(https://opentelemetry.io/).
+
+--------------------------------------------------------------------------------
+
+github.com/open-telemetry/opentelemetry-packaging
+Copyright The OpenTelemetry Authors
+Licensed under the Apache License, Version 2.0
+
+The packaging rules are consumed as a Go library. In addition, these files are
+adapted copies rather than imports, because package lifecycle scripts cannot be
+consumed as a Go dependency:
+
+  packaging/common/scripts/postinstall-injector.sh
+  packaging/common/scripts/preuninstall-injector.sh
+
+Both are derived from the files of the same name in that project's
+packaging/common/scripts/ directory. They are kept close to the originals on
+purpose: the dash0-injector package replaces opentelemetry-injector and manages
+the same /etc/ld.so.preload entry, so both packages must agree on exactly how
+that file is edited.
+
+--------------------------------------------------------------------------------
+
+github.com/open-telemetry/opentelemetry-injector
+Copyright The OpenTelemetry Authors
+Licensed under the Apache License, Version 2.0
+
+The dash0-injector package contains this project's shared library, compiled
+from unmodified source at the commit pinned in
+packaging/common/injector/git-ref.txt. The only difference from an upstream
+build is the -Dallowed-env-var-prefixes build option.

@@ -1,0 +1,170 @@
+# Copyright Dash0 Inc.
+# SPDX-License-Identifier: Apache-2.0
+
+## OpenTelemetry declarative configuration for the Dash0 Java
+## auto-instrumentation package.
+## See: https://opentelemetry.io/docs/languages/sdk-configuration/declarative-configuration/
+##
+## The Dash0 distribution reads this file whenever OTEL_CONFIG_FILE is unset or
+## empty, so it configures every injected JVM by default. To use a copy adapted
+## to your needs instead, point OTEL_CONFIG_FILE at it in
+## /etc/opentelemetry/injector/default_env.conf.
+##
+## OTEL_CONFIG_FILE in default_env.conf reaches every process the injector
+## instruments, whatever its language. On a host that also runs the Dash0
+## Node.js, Python or Ruby package, set it in the systemd unit or the wrapper
+## that starts the JVM instead. Those three distributions read their own
+## /etc/opentelemetry/<language>/otel-config.yaml only while OTEL_CONFIG_FILE
+## is unset, as this one does, so a host-wide setting hands them this file. The
+## detectors below include jar, manifest and spring, which no SDK but the Java
+## one registers. A Node.js or Python process then fails to configure its SDK;
+## its entry point catches that and warns on stderr, so the application keeps
+## serving traffic while exporting nothing at all. A Ruby process warns once
+## per unknown name, configures itself anyway and keeps exporting under
+## unknown_service, with no telemetry.distro.* and no k8s.pod.uid.
+##
+## Unlike the Dash0 Python, Ruby and Node.js files, this one names no dash0_*
+## resource detector, and a copy of it must not gain one. The Dash0 Java
+## distribution contributes telemetry.distro.* and dash0.package.* through
+## resource.attributes and registers no component provider under any dash0_
+## name. A detector name the component loader cannot resolve is not ignored:
+## the SDK fails to build, the agent logs "OpenTelemetry Javaagent failed to
+## start", and the JVM then runs with no instrumentation, exports nothing and
+## exits zero.
+##
+## With a configuration file in effect, the SDK ignores all other OTEL_*
+## environment variables as direct configuration. The environment-variable
+## interpolations below deliberately keep consuming the variables the injector
+## injects, so default_env.conf remains the single source of endpoint and
+## credentials either way. OTEL_BSP_*, OTEL_BLRP_* and OTEL_EXPORTER_OTLP_TIMEOUT
+## are not interpolated and do not apply: the batch processors and the exporters
+## take the SDK's own defaults. Neither does OTEL_INSTRUMENTATION_*, so an
+## instrumentation turned off that way runs anyway under this file; turn one off
+## with a disabled entry under distribution.javaagent.instrumentation here, and
+## the lot off with default_enabled: false in the same place.
+## OTEL_JAVAAGENT_ENABLED=false still stops the agent, since it is read before
+## this file.
+##
+## DASH0_OTEL_COLLECTOR_BASE_URL applies while OTEL_EXPORTER_OTLP_ENDPOINT is
+## unset. The endpoints below then resolve to the specification default, which
+## the distribution treats as unset and replaces with the base URL. Change an
+## endpoint in any way, a trailing slash or another port included, and the
+## distribution keeps it.
+## DASH0_DISABLE still reaches the SDK, through
+## Dash0DeclarativeConfigurationCustomizerProvider.
+##
+## Every interpolation carries a default so the file is valid as shipped.
+##
+## The agent logs that file_format 1.0 does not match the 1.2 it expects.
+## Declaring 1.2 is not a fix: the file upstream's own Java package ships
+## declares 1.0 as well.
+
+file_format: "1.0"
+
+propagator:
+  # What the distribution defaults to. Deleting this list does not drop the
+  # three: the distribution writes the same names into composite_list when the
+  # file declares neither a composite nor a non-blank composite_list.
+  # X-Ray comes last so its context wins when both headers carry a parent.
+  # OTEL_PROPAGATORS does not apply with this file; edit this list instead.
+  # The name xray resolves to AwsXrayComponentProvider, which the agent jar
+  # carries.
+  composite:
+    - tracecontext: {}
+    - baggage: {}
+    - xray: {}
+
+resource:
+  # The SDK gives a file that lists no detector none, and the distribution then
+  # inserts host, process and service ahead of whatever the file does list,
+  # each one only when the file does not already name it. So jar, manifest,
+  # spring and container arrive only because they are named here.
+  detection/development:
+    detectors:
+      # host.name, host.id, host.arch and the os.* attributes. host.id is the
+      # content of /etc/machine-id, and it is new under a configuration file:
+      # the environment path keeps the host-id provider group off by default
+      # and this detector contributes it unconditionally. Put host.id in
+      # detection/development.attributes.excluded to keep it off.
+      - host: {}
+      # process.pid, process.executable.path and the process.runtime.*
+      # attributes. Not process.command_args, which only the environment path
+      # contributes.
+      - process: {}
+      # service.name from the name of the jar passed to java -jar.
+      - jar: {}
+      # service.name and service.version from the jar manifest.
+      - manifest: {}
+      # service.name from the Spring Boot application name, and
+      # service.version from the Spring Boot build information.
+      - spring: {}
+      # service.name from OTEL_SERVICE_NAME, and service.instance.id. Listed
+      # after jar, manifest and spring, all of which write service.name as
+      # well: a later detector in this list overwrites an earlier one, and
+      # OTEL_SERVICE_NAME has to win. Contributes no service.name when
+      # OTEL_SERVICE_NAME is unset, which is what leaves the three above in
+      # place rather than unknown_service:java.
+      - service: {}
+      # container.id, read from the cgroup file.
+      - container: {}
+  # attributes_list accepts the OTEL_RESOURCE_ATTRIBUTES wire format as-is. The
+  # SDK reads no OTEL_ variable under a configuration file, so this
+  # interpolation is the whole reason that variable keeps working.
+  #
+  # ResourceFactory applies attributes_list after every detector, so a
+  # service.name set here beats the one the service detector read from
+  # OTEL_SERVICE_NAME. Without a configuration file the precedence runs the
+  # other way and OTEL_SERVICE_NAME wins.
+  attributes_list: ${OTEL_RESOURCE_ATTRIBUTES:-}
+
+tracer_provider:
+  # What the distribution defaults to, so an incoming trace context cannot
+  # decide whether this process is traced. Leaving this out does not restore a
+  # sampling ratio: the distribution writes always_on into a file that declares
+  # no sampler, and the SDK's own fallback behind that is parent_based with an
+  # always_on root, which ignores a ratio just the same.
+  sampler:
+    always_on: {}
+  processors:
+    # thread.name and thread.id on every span. The agent adds this processor
+    # itself on the environment path, through an extension point a
+    # declaratively configured SDK never consults, so without this line both
+    # attributes are dropped and nothing is logged.
+    - thread_details: {}
+    - batch:
+        exporter:
+          otlp_http:
+            # Unlike OTEL_EXPORTER_OTLP_ENDPOINT, declarative endpoints are
+            # full per-signal URLs. The path is appended as-is, so set
+            # OTEL_EXPORTER_OTLP_ENDPOINT without a trailing slash.
+            endpoint: ${OTEL_EXPORTER_OTLP_ENDPOINT:-http://localhost:4318}/v1/traces
+            # headers_list accepts the OTEL_EXPORTER_OTLP_HEADERS wire format
+            # (comma-separated, percent-encoded) as-is.
+            headers_list: ${OTEL_EXPORTER_OTLP_HEADERS:-}
+            compression: ${OTEL_EXPORTER_OTLP_COMPRESSION:-none}
+
+meter_provider:
+  readers:
+    - periodic:
+        # Bare milliseconds. Without a configuration file the SDK parses these
+        # two variables as durations and accepts a unit suffix, so
+        # OTEL_METRIC_EXPORT_INTERVAL=30s works there. Here the value lands in
+        # a field the schema types as an integer, and 30s makes the SDK reject
+        # this whole file: the agent logs "Unable to parse configuration input
+        # stream" and the JVM runs uninstrumented, losing traces and logs too.
+        interval: ${OTEL_METRIC_EXPORT_INTERVAL:-60000}
+        timeout: ${OTEL_METRIC_EXPORT_TIMEOUT:-30000}
+        exporter:
+          otlp_http:
+            endpoint: ${OTEL_EXPORTER_OTLP_ENDPOINT:-http://localhost:4318}/v1/metrics
+            headers_list: ${OTEL_EXPORTER_OTLP_HEADERS:-}
+            compression: ${OTEL_EXPORTER_OTLP_COMPRESSION:-none}
+
+logger_provider:
+  processors:
+    - batch:
+        exporter:
+          otlp_http:
+            endpoint: ${OTEL_EXPORTER_OTLP_ENDPOINT:-http://localhost:4318}/v1/logs
+            headers_list: ${OTEL_EXPORTER_OTLP_HEADERS:-}
+            compression: ${OTEL_EXPORTER_OTLP_COMPRESSION:-none}

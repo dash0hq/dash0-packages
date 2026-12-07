@@ -1,0 +1,32 @@
+# Copyright Dash0 Inc.
+# SPDX-License-Identifier: Apache-2.0
+
+# End-to-end image for dash0-opentelemetry on apt. Configures the local
+# repository as the only Dash0 source, in the deb822 form the published
+# dash0.sources uses, and installs dash0-opentelemetry by name with apt's default
+# settings, so Recommends are installed the way they are on a customer host.
+# With SKIP_WEAK_DEPS=true it passes --no-install-recommends instead, as many
+# Dockerfiles do.
+#
+# The local repository is unsigned, so it is marked Trusted where the published
+# definition names the keyring. Signature checks are covered by
+# repo/verify-signing.sh.
+
+ARG BASE_IMAGE=debian:12
+FROM ${BASE_IMAGE}
+
+ARG ARCH=amd64
+ARG SKIP_WEAK_DEPS=false
+
+COPY build/local-repo/apt /local-repo
+RUN printf 'Types: deb\nURIs: file:///local-repo\nSuites: stable\nComponents: main\nTrusted: yes\n' \
+    > /etc/apt/sources.list.d/dash0-local.sources
+
+RUN apt-get update && \
+    if [ "$SKIP_WEAK_DEPS" = true ]; then \
+      apt-get install -y --no-install-recommends dash0-opentelemetry; \
+    else \
+      apt-get install -y dash0-opentelemetry; \
+    fi
+
+CMD ["sleep", "infinity"]

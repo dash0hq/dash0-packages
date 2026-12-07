@@ -1,0 +1,4 @@
+# Packaging revision. Bump when shipping a new package built from the same
+# distribution release: a changed properties file, a changed drop-in, a changed
+# install path. Reset to 1 whenever the release changes.
+1

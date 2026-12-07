@@ -1,0 +1,28 @@
+<!--
+  Copyright Dash0 Inc.
+  SPDX-License-Identifier: Apache-2.0
+
+  Targets net6.0 on purpose, and that choice is the test.
+
+  The injector reads the target framework out of the published
+  testapp.runtimeconfig.json and refuses to attach the profiler to anything
+  older than a configured minimum major version, whose default is 8. This app
+  is therefore instrumented only because the package's conf.d drop-in lowers
+  that minimum to 6, which is the range the Dash0 distribution supports. Drop
+  that line and this suite stops seeing telemetry at all.
+
+  RollForward=LatestMajor lets a net6.0 assembly run on the modern runtime in
+  the base image, so the image needs no end-of-life .NET runtime: the
+  runtimeconfig still says net6.0, which is what the injector reads.
+-->
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <TargetFramework>net6.0</TargetFramework>
+    <RollForward>LatestMajor</RollForward>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <!-- The targeting pack for an out-of-support framework warns; the warning
+         is the point of the test, not a problem to fix. -->
+    <CheckEolTargetFramework>false</CheckEolTargetFramework>
+  </PropertyGroup>
+</Project>
