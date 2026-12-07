@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"io/fs"
 	"maps"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -323,13 +324,30 @@ func pinnedValue(t *testing.T, path string) string {
 	return pin.Version
 }
 
+// Name identifies a target in subtest names and in E2E_TARGET, such as
+// rpm/fedora-41.
+func (t Target) Name() string {
+	return t.Format + "/" + t.Slug()
+}
+
 // Run executes fn for every target, grouped by format so a failure names the
 // format and base image it happened on.
+//
+// CI runs each target in its own job. With E2E_LIST set, Run prints every
+// target as an "e2e-target <name>" line and runs none, which is how CI builds
+// its job matrix. With E2E_TARGET set, Run runs only the target of that name.
 func Run(t *testing.T, targets []Target, fn func(t *testing.T, target Target)) {
 	t.Helper()
 
 	for _, target := range targets {
-		t.Run(target.Format+"/"+target.Slug(), func(t *testing.T) {
+		if os.Getenv("E2E_LIST") != "" {
+			fmt.Println("e2e-target", target.Name())
+			continue
+		}
+		if only := os.Getenv("E2E_TARGET"); only != "" && only != target.Name() {
+			continue
+		}
+		t.Run(target.Name(), func(t *testing.T) {
 			t.Parallel()
 			fn(t, target)
 		})

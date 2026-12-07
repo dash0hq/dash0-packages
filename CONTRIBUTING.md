@@ -72,6 +72,15 @@ export TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE=/var/run/docker.sock
 make e2e ARCH=arm64
 ```
 
+To run one target of a suite, which is what each CI job does, set
+`E2E_TARGET` to its subtest name, the format and the base image:
+
+```sh
+E2E_TARGET=rpm/fedora-41 make e2e-python ARCH=arm64
+```
+
+`tests/e2e/matrix.sh` prints every suite and target CI runs.
+
 `ARCH` must match the packages under test: `apt` and `dnf` cannot resolve a
 package built for another architecture, and emulating one is both slow and a
 different code path from what ships.

@@ -28,6 +28,13 @@ const (
 // one suite per matrix entry.
 var e2eMatrixRun = regexp.MustCompile(`make e2e-\$\{\{\s*matrix\.suite\s*\}\}`)
 
+// e2ePlannedMatrix is a matrix read from another job's output. The job it
+// names has to build it with e2eMatrixScript, which lists every suite's
+// targets and fails when a suite has none.
+var e2ePlannedMatrix = regexp.MustCompile(`^\$\{\{\s*fromJSON\(needs\.([\w-]+)\.outputs\.matrix\)\s*\}\}$`)
+
+const e2eMatrixScript = "tests/e2e/matrix.sh"
+
 // nonSuiteDirs are directories under tests/e2e that hold shared code, not a
 // suite with a make target and a matrix entry.
 var nonSuiteDirs = []string{"harness"}
@@ -73,6 +80,20 @@ func TestEndToEndMatricesListEverySuite(t *testing.T) {
 				continue
 			}
 			found++
+
+			if planned, ok := job.Strategy.Matrix.(string); ok {
+				m := e2ePlannedMatrix.FindStringSubmatch(planned)
+				if m == nil {
+					t.Errorf("%s takes its matrix from %q, which is not the output of a job running %s, "+
+						"so which suites it runs cannot be checked", where, planned, e2eMatrixScript)
+					continue
+				}
+				if !runsLine(workflow.Jobs[m[1]], e2eMatrixScript) {
+					t.Errorf("%s takes its matrix from job %s, which does not run %s, so which suites "+
+						"it runs cannot be checked", where, m[1], e2eMatrixScript)
+				}
+				continue
+			}
 
 			listed, err := matrixSuites(job.Strategy.Matrix)
 			if err != nil {
@@ -164,6 +185,18 @@ func e2eRuns(job workflowJob) (matrixRun bool, otherRun string) {
 		}
 	}
 	return matrixRun, otherRun
+}
+
+// runsLine reports whether a step of job runs a line containing command.
+func runsLine(job workflowJob, command string) bool {
+	for _, step := range job.Steps {
+		for _, line := range strings.Split(step.Run, "\n") {
+			if strings.Contains(line, command) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // matrixSuites returns the suites a matrix runs: its suite list plus any
