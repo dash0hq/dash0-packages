@@ -24,13 +24,20 @@ import (
 
 const dir = "tests/e2e/opentelemetry"
 
-// matrix covers the base images whose defaults install weak dependencies,
-// which is what a customer following the install page gets.
+// matrix covers every distribution version the README lists as supported,
+// with each one's default settings, which install weak dependencies the way
+// a customer following the install page gets them.
 var matrix = []harness.Target{
 	{Format: "deb", BaseImage: "debian:12"},
+	{Format: "deb", BaseImage: "debian:13"},
+	{Format: "deb", BaseImage: "ubuntu:22.04"},
 	{Format: "deb", BaseImage: "ubuntu:24.04"},
-	{Format: "rpm", BaseImage: "fedora:41"},
+	{Format: "deb", BaseImage: "ubuntu:26.04"},
+	{Format: "rpm", BaseImage: "fedora:44"},
+	{Format: "rpm", BaseImage: "fedora:45"},
 	{Format: "rpm", BaseImage: "rockylinux:9"},
+	{Format: "rpm", BaseImage: "rockylinux:10"},
+	{Format: "rpm", BaseImage: "amazonlinux:2023"},
 }
 
 // required maps each package dash0-opentelemetry brings in whatever the

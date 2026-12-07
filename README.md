@@ -1,105 +1,68 @@
-# dash0-packages
+# Dash0 Linux packages
 
-DEB and RPM packages for the Dash0 distributions of the OpenTelemetry SDKs,
-built to plug into the OpenTelemetry injector.
+DEB and RPM packages that instrument every Java, .NET, Node.js, Python and Ruby application on a Linux host with OpenTelemetry and send the telemetry to Dash0.
+You install one package and set your Dash0 endpoint and token.
+The applications need no code changes and no changes to how they start.
 
-## What this is
+The packages are published at https://packages.dash0.com.
+They instrument processes that run directly on the host.
+For Kubernetes, use the [Dash0 operator](https://www.dash0.com/docs/dash0/monitoring/kubernetes/dash0-operator/overview).
 
-The [OpenTelemetry Packaging SIG][packaging] ships auto-instrumentation as OS
-packages, and designed the package graph so a vendor can substitute its own
-distribution: every dependency edge points at a *virtual* package name carrying
-an interface generation suffix, such as
-`opentelemetry-nodejs-autoinstrumentation1`. A package that provides that name
-satisfies the contract, whoever built it.
+### Support matrix
 
-This repository builds those substitutes. `dash0-nodejs-autoinstrumentation`
-provides `opentelemetry-nodejs-autoinstrumentation1`, and conflicts with and
-replaces the upstream `opentelemetry-nodejs-autoinstrumentation`, so installing
-it removes upstream's in the same transaction and the injector keeps working
-unchanged.
+| Linux distribution              | Versions               | Notes                                                                                                                                                                                                                                                              |
+| ------------------------------- | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Debian                          | 12 and 13              | Debian 12: the default Ruby is version 3.1 and is not supported.                                                                                                                                                                                                   |
+| Ubuntu                          | 22.04, 24.04 and 26.04 | <ul><li>Ubuntu 22.04: the default Ruby is version 3.0 and is not supported.</li><li>Ubuntu 22.04: the default Node.js is version 12 and is not supported.</li><li>Ubuntu 24.04: the default Ruby is version 3.2 and is not supported.</li></ul>                    |
+| Fedora                          | 44 and 45              |                                                                                                                                                                                                                                                                    |
+| RHEL, Rocky Linux and AlmaLinux | 9 and 10               | <ul><li>Version 9: the default Python is version 3.9 and is not supported. The `python3.11` and `python3.12` packages are supported.</li><li>Version 9: the default Ruby is version 3.0 and is not supported. The `ruby:3.3` module stream is supported.</li></ul> |
+| Amazon Linux                    | 2023                   | <ul><li>The default Python is version 3.9 and is not supported. The `python3.11`, `python3.12` and `python3.13` packages are supported.</li><li>The default Ruby is version 3.2 and is not supported. No supported Ruby package is available.</li></ul>            |
 
-The packaging rules themselves are not reimplemented here: the upstream
-`packaging/builder` is consumed as a Go library, so layout, relations and the
-nfpm invocation stay upstream's. What this repository supplies is which
-distribution to fetch, what to stage, and the Dash0 package identity.
+All of them on amd64 and arm64.
+CI installs the packages on each of these versions and architectures.
 
-[packaging]: https://github.com/open-telemetry/opentelemetry-packaging
+The language packages instrument the runtime that the application uses, and that runtime has to meet the versions below.
 
-## Status
-
-| Package | Provides | Status |
+| Runtime | Versions | Architectures |
 | --- | --- | --- |
-| `dash0-injector` | `opentelemetry-injector1` | Builds; see [the RPM swap limitation](#known-limitation-replacing-upstreams-injector-on-rpm) |
-| `dash0-dotnet-autoinstrumentation` | `opentelemetry-dotnet-autoinstrumentation1` | Builds, end-to-end green |
-| `dash0-java-autoinstrumentation` | `opentelemetry-java-autoinstrumentation1` | Builds, end-to-end green |
-| `dash0-nodejs-autoinstrumentation` | `opentelemetry-nodejs-autoinstrumentation1` | Builds, end-to-end green |
-| `dash0-python-autoinstrumentation` | `opentelemetry-python-autoinstrumentation1` | Builds, end-to-end green |
-| `dash0-ruby-autoinstrumentation` | `opentelemetry-ruby-autoinstrumentation1` | Builds, end-to-end green |
-| `dash0-keyring` | nothing; it replaces no upstream package | Builds; installs the Dash0 signing certificate where apt and rpm each read one |
-| `dash0-opentelemetry` | nothing; it replaces no upstream package | Builds, end-to-end green; Depends on `dash0-injector` and Recommends every language package |
+| .NET | 6 or later | amd64, arm64 |
+| Java | 8 or later | any |
+| Node.js | 16.0.0 or later | any |
+| Python | CPython 3.10 or later | amd64, arm64 |
+| Ruby | 3.3 or later | amd64, arm64 |
 
-The packages are signed and published at https://packages.dash0.com.
-[packaging/common/README.md](packaging/common/README.md) describes how to
-install and configure them, and is published on https://www.dash0.com/docs.
+Each package's README lists the exceptions, such as the Node.js versions that cannot read a configuration file.
 
-To build, test or version the packages, see [CONTRIBUTING.md](CONTRIBUTING.md).
+## Install
 
-## Why the .NET package configures a minimum runtime version
+Follow the [installation guide](https://www.dash0.com/docs/dash0/opentelemetry/linux-packages/overview).
+Its source is [packaging/common/README.md](packaging/common/README.md).
 
-Before attaching the CoreCLR profiler, the injector reads the application's
-`.runtimeconfig.json` and skips any process whose target framework is older
-than a configured minimum major version, because attaching a profiler the
-application's runtime cannot load is worse than attaching none. **The
-injector's default is 8.**
+## Packages
 
-The Dash0 .NET distribution supports .NET 6 and later — it ships managed
-assemblies for net6.0 through net10.0 — so
-`packaging/common/dotnet/injector.conf` sets:
+| Package | Contents |
+| --- | --- |
+| `dash0-opentelemetry` | Nothing of its own. It requires the injector and the keyring and recommends every language package, so apt and dnf install all of them by default. Install this one. |
+| `dash0-injector` | The [OpenTelemetry injector](https://github.com/open-telemetry/opentelemetry-injector), which loads the right distribution into each process as it starts. |
+| `dash0-keyring` | The key that apt and dnf use to check the packages' signatures. |
+| `dash0-dotnet-autoinstrumentation` | The [Dash0 distribution of OpenTelemetry for .NET](https://github.com/dash0hq/opentelemetry-dotnet-distribution). |
+| `dash0-java-autoinstrumentation` | The [Dash0 distribution of OpenTelemetry for Java](https://github.com/dash0hq/opentelemetry-java-distribution). |
+| `dash0-nodejs-autoinstrumentation` | The [Dash0 distribution of OpenTelemetry for Node.js](https://github.com/dash0hq/opentelemetry-js-distribution). |
+| `dash0-python-autoinstrumentation` | The [Dash0 distribution of OpenTelemetry for Python](https://github.com/dash0hq/opentelemetry-python-distribution). |
+| `dash0-ruby-autoinstrumentation` | The [Dash0 distribution of OpenTelemetry for Ruby](https://github.com/dash0hq/opentelemetry-ruby-distribution). |
 
-```sh
-dotnet_auto_instrumentation_minimum_dotnet_major_version=6
-```
+Each package has a README in [packaging/common](packaging/common) with its configuration and known issues.
 
-Without that line every .NET 6 and .NET 7 process on the host runs
-uninstrumented, and the only sign is a line at info level. Two tests hold it in
-place: `make validate` asserts the drop-in carries the setting, and the
-end-to-end workload targets net6.0, so it is instrumented only while the
-setting is there.
+## How they relate to the upstream OpenTelemetry packages
 
-## Why there is a Dash0 injector
+The [OpenTelemetry packaging project](https://github.com/open-telemetry/opentelemetry-packaging) publishes the same set of packages with the upstream SDKs.
+Each Dash0 package replaces its upstream counterpart: installing it removes the upstream package, and the rest of the upstream setup keeps working.
+This repository builds the packages with the upstream build code, so the file layout and the package relations are the same as upstream's.
 
-The injector applies `/etc/opentelemetry/injector/default_env.conf` to the
-processes it instruments, but only variables whose names carry an allowed
-prefix — a list fixed when the library is compiled. Upstream's build allows
-`OTEL_` alone, and the Dash0 distributions read `DASH0_`-prefixed settings, so
-with upstream's injector there is no way to configure them.
+## Contributing
 
-`dash0-injector` is upstream's injector from a pinned commit, built with
-`-Dallowed-env-var-prefixes=OTEL_,DASH0_`. Nothing else differs, so every
-`conf.d` drop-in and every piece of upstream documentation still applies. It is
-compiled rather than repackaged from a release asset because the prefix list is
-a compile-time constant.
-
-### Known limitation: replacing upstream's injector on RPM
-
-Installing `dash0-injector` over an already-installed `opentelemetry-injector`
-on an RPM system leaves `/etc/ld.so.preload` without an injector entry, so
-nothing is instrumented even though the transaction succeeded. rpm runs the
-incoming package's `%post` before erasing the one it obsoletes, and upstream's
-`%preun` — which cannot distinguish removal from replacement — strips the entry
-again. Remove `opentelemetry-injector` first, or repair with `dnf reinstall
-dash0-injector`. DEB is unaffected, because dpkg removes before it configures.
-
-An RPM `%posttrans` hook fixes this, and this package deliberately does not
-carry one: it would exist in one format only, and there is no installed base of
-upstream injectors to swap away from. `packaging/common/injector/README.md` has
-the full account; the decision is revisited if that stops being true.
+[CONTRIBUTING.md](CONTRIBUTING.md) explains how to build, test and release the packages.
 
 ## License
 
-Apache-2.0; see [LICENSE](LICENSE) and [NOTICE](NOTICE). A deb ships a
-plain-text `/usr/share/doc/<package>/copyright`. It points at the Apache-2.0
-text Debian provides in `/usr/share/common-licenses`, says what the package
-bundles and where that software's license files are, and includes `NOTICE`. An
-rpm ships `LICENSE` and `NOTICE` instead, marked `%license`, under
-`/usr/share/licenses/<package>/`.
+Apache-2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE).
