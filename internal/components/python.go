@@ -71,7 +71,7 @@ func pythonContents(cfg builder.Config) (files.Contents, func(), error) {
 		return nil, cleanup, err
 	}
 
-	requirement := pythonDistribution + "==" + version
+	requirement := pythonDistribution + "[pinned]==" + version
 	constraint := "pyyaml==" + pyyamlVersion
 	fmt.Printf("  Installing %s for linux/%s (py%s) via pip, with %s\n",
 		requirement, cfg.Arch, fetch.TargetPythonVersion, constraint)
