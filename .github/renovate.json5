@@ -78,6 +78,16 @@
       ],
     },
     {
+      // The images the published repository is verified on, pinned as
+      // "<job> <image>:<tag>@<digest>". Renovate proposes the next digest of
+      // the same tag and the next tag, and rewrites both together.
+      customType: "regex",
+      managerFilePatterns: ["/^packaging/common/images/verify-published\\.txt$/"],
+      matchStrings: [
+        "#\\s*renovate:\\s*datasource=(?<datasource>docker)\\s+depName=(?<depName>\\S+)\\s*\\n\\S+[ \\t]+[^\\s:]+:(?<currentValue>[^@\\s]+)@(?<currentDigest>sha256:[0-9a-f]{64})",
+      ],
+    },
+    {
       // Go tools run with `go run module/cmd@version` in workflows, which no
       // built-in manager reads. The version must follow the annotated line.
       customType: "regex",
@@ -109,6 +119,15 @@
       addLabels: ["distribution"],
       dependencyDashboardApproval: true,
       dependencyDashboardCategory: "Distribution pins, held until the first successful production publish",
+    },
+    {
+      // The verification images ship nothing, so they are not distribution
+      // pins. They still wait for approval: a new digest changes what the next
+      // publish is verified on.
+      matchFileNames: ["packaging/common/images/**"],
+      commitMessagePrefix: "deps(images):",
+      addLabels: ["images"],
+      dependencyDashboardCategory: "Images the published repository is verified on",
     },
     {
       // Actions and Go dependencies are noise by comparison; batching them
