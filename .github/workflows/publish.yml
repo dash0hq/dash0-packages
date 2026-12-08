@@ -127,6 +127,7 @@ jobs:
 
   # One job per suite, target and architecture, as in ci.yml.
   e2e-plan:
+    needs: guard
     runs-on: ubuntu-24.04
     outputs:
       matrix: ${{ steps.plan.outputs.matrix }}

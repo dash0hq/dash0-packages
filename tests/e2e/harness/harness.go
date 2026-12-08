@@ -21,6 +21,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -330,21 +331,61 @@ func (t Target) Name() string {
 	return t.Format + "/" + t.Slug()
 }
 
+var (
+	// mainRuns is set by Main, so Run can refuse E2E_TARGET in a suite whose
+	// TestMain would not check it.
+	mainRuns bool
+
+	// offered holds the name of every target passed to Run in this test
+	// binary, so Main can tell whether E2E_TARGET names one of them.
+	offeredMu sync.Mutex
+	offered   = map[string]bool{}
+)
+
+// Main runs a suite's tests, and every suite calls it from its TestMain.
+//
+// With E2E_TARGET set, it fails the suite when no call to Run was given a
+// target of that name, so a misspelled target fails rather than skipping every
+// test and passing. The check is on the whole suite, not on each call to Run,
+// because some tests cover only part of the suite's matrix.
+func Main(m *testing.M) {
+	mainRuns = true
+	code := m.Run()
+
+	only := os.Getenv("E2E_TARGET")
+	if only != "" && os.Getenv("E2E_LIST") == "" && len(offered) > 0 && !offered[only] {
+		fmt.Fprintf(os.Stderr, "FAIL: E2E_TARGET=%s names none of the targets the tests that ran cover: %s\n",
+			only, strings.Join(slices.Sorted(maps.Keys(offered)), ", "))
+		code = 1
+	}
+	os.Exit(code)
+}
+
 // Run executes fn for every target, grouped by format so a failure names the
 // format and base image it happened on.
 //
 // CI runs each target in its own job. With E2E_LIST set, Run prints every
 // target as an "e2e-target <name>" line and runs none, which is how CI builds
-// its job matrix. With E2E_TARGET set, Run runs only the target of that name.
+// its job matrix. With E2E_TARGET set, Run runs only the target of that name,
+// and Main fails the suite if no call to Run has one.
 func Run(t *testing.T, targets []Target, fn func(t *testing.T, target Target)) {
 	t.Helper()
+
+	only := os.Getenv("E2E_TARGET")
+	if only != "" && !mainRuns {
+		t.Fatal("E2E_TARGET is set, but the suite's TestMain does not call harness.Main, " +
+			"so a target name that matches nothing would pass unnoticed")
+	}
 
 	for _, target := range targets {
 		if os.Getenv("E2E_LIST") != "" {
 			fmt.Println("e2e-target", target.Name())
 			continue
 		}
-		if only := os.Getenv("E2E_TARGET"); only != "" && only != target.Name() {
+		offeredMu.Lock()
+		offered[target.Name()] = true
+		offeredMu.Unlock()
+		if only != "" && only != target.Name() {
 			continue
 		}
 		t.Run(target.Name(), func(t *testing.T) {
