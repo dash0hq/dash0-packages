@@ -34,8 +34,42 @@ env:
   REPO_BASE_URL: ${{ inputs.repo-base-url }}
 
 jobs:
-  apt:
+  # The matrices below read their images from this file, pinned by digest, so
+  # every publish is verified on the same images until Renovate moves a pin.
+  images:
     runs-on: ubuntu-24.04
+    outputs:
+      apt: ${{ steps.read.outputs.apt }}
+      rpm: ${{ steps.read.outputs.rpm }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: packaging/common/images/verify-published.txt
+          sparse-checkout-cone-mode: false
+
+      - name: Read the pinned images
+        id: read
+        run: |
+          set -euo pipefail
+          for job in apt rpm; do
+            images=$(awk -v job="$job" '$1 == job {print $2}' packaging/common/images/verify-published.txt | jq -Rnc '[inputs]')
+            if [ "$images" = "[]" ]; then
+              echo "::error::packaging/common/images/verify-published.txt names no image for the $job job"
+              exit 1
+            fi
+            echo "$job=$images" >> "$GITHUB_OUTPUT"
+          done
+
+  apt:
+    needs: images
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ${{ fromJSON(needs.images.outputs.apt) }}
+    env:
+      IMAGE: ${{ matrix.image }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -53,17 +87,34 @@ jobs:
           url: ${{ inputs.repo-base-url }}/dash0-archive-keyring.pgp
           sha256: ${{ inputs.keyring-sha256 }}
 
-      - name: Install from the APT repository (debian:12)
+      - name: Install from the APT repository
         run: |
           set -euo pipefail
           trusted=$(./repo/trusted-fingerprints.sh)
           docker run --rm -e TRUSTED_FPRS="$trusted" \
-            -e BASE="${REPO_BASE_URL}" debian:12 bash -euo pipefail -c '
+            -e BASE="${REPO_BASE_URL}" "${IMAGE}" bash -euo pipefail -c '
             export DEBIAN_FRONTEND=noninteractive
             apt-get update -qq && apt-get install -y -qq curl gnupg ca-certificates >/dev/null
 
             curl -fsSL "$BASE/dash0-archive-keyring.pgp" \
-              -o /usr/share/keyrings/dash0-archive-keyring.pgp
+              -o /tmp/published-keyring.pgp
+
+            work=$(mktemp -d)
+            printf "%s\n" "$TRUSTED_FPRS" | grep -v "^$" > "$work/trusted.fpr" || true
+            if [ ! -s "$work/trusted.fpr" ]; then
+              echo "no fingerprint from repo/keys/EXPECTED_FPR reached the container"
+              exit 1
+            fi
+            gpg --show-keys --with-colons /tmp/published-keyring.pgp \
+              | awk -F: "/^pub:/ {p = 1} /^fpr:/ {if (p) {print \$10; p = 0}}" > "$work/published.fpr"
+            if ! grep -qxiFf "$work/trusted.fpr" "$work/published.fpr"; then
+              echo "the published keyring carries $(tr "\n" " " < "$work/published.fpr")"
+              echo "and repo/keys/EXPECTED_FPR trusts none of them"
+              exit 1
+            fi
+            echo "APT: verified against $(grep -xiFf "$work/trusted.fpr" "$work/published.fpr" | tr "\n" " ")"
+
+            cp /tmp/published-keyring.pgp /usr/share/keyrings/dash0-archive-keyring.pgp
             cat > /etc/apt/sources.list.d/dash0.sources <<EOF
           Types: deb
           URIs: $BASE/apt
@@ -77,6 +128,7 @@ jobs:
             dpkg -S /usr/share/keyrings/dash0-archive-keyring.pgp | grep -q "^dash0-keyring:"
             dpkg -S /etc/apt/sources.list.d/dash0.sources | grep -q "^dash0-keyring:"
             test "$(ls /etc/apt/sources.list.d/ | grep -c "^dash0")" -eq 1
+            echo "APT: keyring owned by dash0-keyring"
 
             # The command the install page gives. Recommends that cannot be
             # satisfied are skipped silently, so every language is checked by name.
@@ -86,42 +138,26 @@ jobs:
                 dash0-nodejs-autoinstrumentation dash0-python-autoinstrumentation dash0-ruby-autoinstrumentation; do
               dpkg -s "$pkg" | grep -q "^Status: install ok installed" || { echo "$pkg was not installed"; exit 1; }
             done
-
-            work=$(mktemp -d)
-            printf "%s\n" "$TRUSTED_FPRS" | grep -v "^$" > "$work/trusted.fpr" || true
-            if [ ! -s "$work/trusted.fpr" ]; then
-              echo "no fingerprint from repo/keys/EXPECTED_FPR reached the container"
-              exit 1
-            fi
-            gpg --show-keys --with-colons /usr/share/keyrings/dash0-archive-keyring.pgp \
-              | awk -F: "/^pub:/ {p = 1} /^fpr:/ {if (p) {print \$10; p = 0}}" > "$work/published.fpr"
-            if ! grep -qxiFf "$work/trusted.fpr" "$work/published.fpr"; then
-              echo "the published keyring carries $(tr "\n" " " < "$work/published.fpr")"
-              echo "and repo/keys/EXPECTED_FPR trusts none of them"
-              exit 1
-            fi
-            echo "APT: verified against $(grep -xiFf "$work/trusted.fpr" "$work/published.fpr" | tr "\n" " ")"
-            echo "APT: keyring owned by dash0-keyring"
           '
 
       - name: Refuse to pass if an unsigned repository would also have worked
         run: |
           set -euo pipefail
-          out=$(docker run --rm -e BASE="${REPO_BASE_URL}" debian:12 bash -euo pipefail -c '
+          out=$(docker run --rm -e BASE="${REPO_BASE_URL}" "${IMAGE}" bash -euo pipefail -c '
             export DEBIAN_FRONTEND=noninteractive
             apt-get update -qq && apt-get install -y -qq curl gnupg ca-certificates >/dev/null
             gpg --batch --quiet --passphrase "" --quick-generate-key "Wrong Key <wrong@invalid>" rsa2048 sign never
             gpg --export > /usr/share/keyrings/wrong.gpg
             echo "deb [signed-by=/usr/share/keyrings/wrong.gpg] $BASE/apt stable main" \
               > /etc/apt/sources.list.d/dash0.list
-            rm -f /etc/apt/sources.list /etc/apt/sources.list.d/debian.sources
+            rm -f /etc/apt/sources.list /etc/apt/sources.list.d/*.sources
             echo SETUP-OK
             apt-get update && echo UPDATE-ACCEPTED || echo UPDATE-REFUSED
           ') || true
           echo "$out"
 
           if ! grep -qx SETUP-OK <<< "$out"; then
-            echo "::error::the container never reached apt-get update, so this step tested nothing"
+            echo "::error::the container never finished the wrong-key setup, so this step tested nothing"
             exit 1
           fi
           if grep -qx UPDATE-ACCEPTED <<< "$out"; then
@@ -139,7 +175,14 @@ jobs:
           echo "apt correctly refused the repository under a different key"
 
   rpm:
+    needs: images
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ${{ fromJSON(needs.images.outputs.rpm) }}
+    env:
+      IMAGE: ${{ matrix.image }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -157,30 +200,36 @@ jobs:
           url: ${{ inputs.repo-base-url }}/dash0.asc
           sha256: ${{ inputs.cert-sha256 }}
 
-      - name: Assert the published key carries a certificate this repository trusts
+      - name: Install from the YUM repository
         run: |
           set -euo pipefail
-          work=$(mktemp -d)
-          ./repo/trusted-fingerprints.sh > "$work/trusted.fpr"
-          curl -fsSL "${REPO_BASE_URL}/dash0.asc" -o "$work/published.asc"
-          mapfile -t fprs < <(gpg --show-keys --with-colons "$work/published.asc" \
-            | awk -F: '/^pub:/ {p = 1} /^fpr:/ {if (p) {print $10; p = 0}}')
-          if [ "${#fprs[@]}" -eq 0 ]; then
-            echo "::error::the published key file carries no certificate at all"
-            exit 1
-          fi
-          if ! printf '%s\n' "${fprs[@]}" | grep -qxiFf "$work/trusted.fpr"; then
-            echo "::error::published key carries ${fprs[*]}, and repo/keys/EXPECTED_FPR trusts none of them: $(tr '\n' ' ' < "$work/trusted.fpr")"
-            exit 1
-          fi
-          echo "the published key carries ${#fprs[@]} certificate(s): ${fprs[*]}"
-          echo "including $(printf '%s\n' "${fprs[@]}" | grep -xiFf "$work/trusted.fpr" | tr '\n' ' '), which repo/keys/EXPECTED_FPR trusts"
+          trusted=$(./repo/trusted-fingerprints.sh)
+          docker run --rm -e TRUSTED_FPRS="$trusted" \
+            -e BASE="${REPO_BASE_URL}" "${IMAGE}" bash -euo pipefail -c '
+            # fedora:41 ships no gpg. amazonlinux:2023 ships the gpg of
+            # gnupg2-minimal, which its dnf verifies repomd.xml with, so that
+            # image is left as a customer gets it.
+            command -v gpg >/dev/null || dnf install -y -q gnupg2 >/dev/null
 
-      - name: Install from the YUM repository (fedora:41)
-        run: |
-          docker run --rm -e BASE="${REPO_BASE_URL}" fedora:41 bash -euo pipefail -c '
+            curl -fsSL "$BASE/dash0.asc" -o /tmp/published-key.asc
+
+            work=$(mktemp -d)
+            printf "%s\n" "$TRUSTED_FPRS" | grep -v "^$" > "$work/trusted.fpr" || true
+            if [ ! -s "$work/trusted.fpr" ]; then
+              echo "no fingerprint from repo/keys/EXPECTED_FPR reached the container"
+              exit 1
+            fi
+            gpg --show-keys --with-colons /tmp/published-key.asc \
+              | awk -F: "/^pub:/ {p = 1} /^fpr:/ {if (p) {print \$10; p = 0}}" > "$work/published.fpr"
+            if ! grep -qxiFf "$work/trusted.fpr" "$work/published.fpr"; then
+              echo "the published key carries $(tr "\n" " " < "$work/published.fpr")"
+              echo "and repo/keys/EXPECTED_FPR trusts none of them"
+              exit 1
+            fi
+            echo "DNF: verified against $(grep -xiFf "$work/trusted.fpr" "$work/published.fpr" | tr "\n" " ")"
+
             mkdir -p /etc/pki/rpm-gpg
-            curl -fsSL "$BASE/dash0.asc" -o /etc/pki/rpm-gpg/RPM-GPG-KEY-dash0
+            cp /tmp/published-key.asc /etc/pki/rpm-gpg/RPM-GPG-KEY-dash0
 
             cat > /etc/yum.repos.d/dash0.repo <<EOF
           [dash0]
@@ -205,11 +254,11 @@ jobs:
             echo "DNF: installed with gpgcheck=1 and repo_gpgcheck=1, keyring owned by dash0-keyring"
           '
 
-      - name: Refuse to pass if an unsigned repository would also have worked (fedora:41)
+      - name: Refuse to pass if an unsigned repository would also have worked
         run: |
           set -euo pipefail
-          out=$(docker run --rm -e BASE="${REPO_BASE_URL}" fedora:41 bash -euo pipefail -c '
-            dnf install -y -q gnupg2 >/dev/null 2>&1
+          out=$(docker run --rm -e BASE="${REPO_BASE_URL}" "${IMAGE}" bash -euo pipefail -c '
+            dnf install -y -q --allowerasing gnupg2 >/dev/null
             mkdir -p /etc/pki/rpm-gpg
             gpg --batch --quiet --passphrase "" --quick-generate-key "Wrong Key <wrong@invalid>" rsa2048 sign never
             gpg --export --armor > /etc/pki/rpm-gpg/RPM-GPG-KEY-wrong
@@ -232,7 +281,7 @@ jobs:
           echo "$out"
 
           if ! grep -qx SETUP-OK <<< "$out"; then
-            echo "::error::the container never reached dnf makecache, so this step tested nothing"
+            echo "::error::the container never finished the wrong-key setup, so this step tested nothing"
             exit 1
           fi
           if grep -qx INSTALL-ACCEPTED <<< "$out"; then

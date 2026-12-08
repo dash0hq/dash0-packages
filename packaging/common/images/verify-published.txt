@@ -1,0 +1,23 @@
+# Copyright Dash0 Inc.
+# SPDX-License-Identifier: Apache-2.0
+#
+# The images .github/workflows/verify-published-repository.yml installs the
+# published repository on, one per line as "<job> <image>:<tag>@<digest>".
+# The first field names the job whose matrix the image joins.
+#
+# A tag such as debian:12 is moved to a new build every few weeks, so a bare
+# tag runs each publish on whatever the tag pointed at when the runner pulled
+# it. The digest fixes the image, and Renovate proposes the next digest of the
+# same tag, and the next tag, through the annotation above each line.
+
+# renovate: datasource=docker depName=debian
+apt debian:12@sha256:1d04200c2ece1d4d75a2a6f8e11ebce7d86a2ae28b34bb2c9cbb3ee9f4953e75
+
+# renovate: datasource=docker depName=ubuntu
+apt ubuntu:24.04@sha256:562111b88caa79c71391c0c4d3c2114a7d5c35915c20561fd893cb1e07929e6b
+
+# renovate: datasource=docker depName=fedora
+rpm fedora:41@sha256:f1a3fab47bcb3c3ddf3135d5ee7ba8b7b25f2e809a47440936212a3a50957f3d
+
+# renovate: datasource=docker depName=amazonlinux
+rpm amazonlinux:2023@sha256:edd3297df7d444ab9a7896b763d5305d4bab57d2fb3943e831c1713b97d32d9d
