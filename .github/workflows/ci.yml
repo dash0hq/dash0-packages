@@ -348,19 +348,34 @@ jobs:
   #
   # Both architectures, on native runners like the build job, so no arm64
   # package reaches a release without ever having been installed.
+  #
+  # Each (suite, target) pair runs in its own job, so a slow or failing base
+  # image holds up nothing else. tests/e2e/matrix.sh lists the pairs from the
+  # suites' own matrices, so adding a base image to a suite needs no edit here.
   # ---------------------------------------------------------------------------
+  e2e-plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-go
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          build-cache-key: e2e-plan
+      - id: plan
+        run: |
+          matrix=$(tests/e2e/matrix.sh)
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+
   e2e:
-    needs: build
+    needs: [build, e2e-plan]
+    name: e2e (${{ matrix.suite }}, ${{ matrix.target }}, ${{ matrix.arch }})
     strategy:
       fail-fast: false
-      matrix:
-        suite: [dotnet, java, nodejs, opentelemetry, python, ruby, userdata]
-        arch: [amd64, arm64]
-        include:
-          - arch: amd64
-            runner: ubuntu-24.04
-          - arch: arm64
-            runner: ubuntu-24.04-arm
+      matrix: ${{ fromJSON(needs.e2e-plan.outputs.matrix) }}
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -382,3 +397,5 @@ jobs:
           path: build/packages
 
       - run: make e2e-${{ matrix.suite }} ARCH=${{ matrix.arch }}
+        env:
+          E2E_TARGET: ${{ matrix.target }}
