@@ -160,3 +160,62 @@ Pass `-o Dpkg::Options::=--force-confold` to keep the edited file, or `-o Dpkg::
 The distribution reads whichever file ends up at the path on the next process start, so merge your edits straight away.
 Look in `/etc/opentelemetry/<language>/` for `otel-config.yaml.dpkg-dist`, `otel-config.yaml.dpkg-old` or `otel-config.yaml.rpmnew`, and merge your edits into the Dash0 file.
 Switching back to an upstream package disposes of the files in the same way, with the roles reversed.
+
+## Features by language
+
+The tables show what each language package does with its shipped `otel-config.yaml` in effect and no `OTEL_CONFIG_FILE` set.
+Some features come from that file, and others from the Dash0 distribution or the upstream SDK, so editing the file does not turn every row off.
+Each language page says which settings its file keeps or replaces.
+
+In the tables, ✓ means yes, — means no, and ? means not verified yet.
+
+### Trace sampling
+
+| Feature | .NET | Java | Node.js | Python | Ruby |
+| --- | --- | --- | --- | --- | --- |
+| Default sampler | `parent_based(always_on)` | `always_on` ¹ | `parent_based(always_on)` | `always_on` ² | `parent_based(always_on)` |
+| Records spans when the incoming parent is not sampled | — | ✓ | — | ✓ | — |
+
+- ¹ Java, Default sampler: The distribution also writes `always_on` into a configuration file that names no sampler, so removing it from the file changes nothing.
+- ² Python, Default sampler: Only the file sets it, so a file that names no sampler gets `parent_based(always_on)`.
+
+### Propagation
+
+| Feature | .NET | Java | Node.js | Python | Ruby |
+| --- | --- | --- | --- | --- | --- |
+| W3C `tracecontext` and `baggage` | ✓ | ✓ | ✓ | ✓ | ✓ |
+| AWS X-Ray (`xray`) | ✓ | ✓ | ✓ | ✓ | ✓ |
+
+### Resource attributes
+
+| Feature | .NET | Java | Node.js | Python | Ruby |
+| --- | --- | --- | --- | --- | --- |
+| Host (`host.*`) | ✓ | ✓ | ✓ | — | — ¹ |
+| Process (`process.*`) | ✓ | ✓ | ✓ | — | ✓ ² |
+| Container (`container.id`) | ✓ | ✓ | — ³ | — | ✓ |
+| Kubernetes pod (`k8s.pod.uid`) | — | — | ✓ | ✓ | ✓ |
+| `service.name` when none is set | Entry assembly name | ? ⁴ | `name` in the nearest `package.json` | Installed package, `pyproject.toml` or script name | Rails or Rack application, or script name |
+| Distribution (`telemetry.distro.*`) | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Package (`dash0.package.*`) | ✓ | ✓ | ✓ | ✓ | ✓ |
+
+- ¹ Ruby, Host (`host.*`): The Ruby SDK has no host detector.
+- ² Ruby, Process (`process.*`): The Ruby SDK adds process attributes to every resource, so there is no detector to list.
+- ³ Node.js, Container (`container.id`): The Node.js SDK cannot build its container detector from a configuration file.
+- ⁴ Java, `service.name` when none is set: Without a configuration file the agent tries the Spring application name, the jar manifest's `Implementation-Title` and the jar file name, but this is not verified with the file in effect.
+
+### Export
+
+| Feature | .NET | Java | Node.js | Python | Ruby |
+| --- | --- | --- | --- | --- | --- |
+| Traces, metrics and logs over OTLP/HTTP | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `OTEL_METRIC_EXPORT_INTERVAL` and `OTEL_METRIC_EXPORT_TIMEOUT` | ✓ | ✓ | ✓ | ✓ | ✓ |
+
+### Control
+
+| Feature | .NET | Java | Node.js | Python | Ruby |
+| --- | --- | --- | --- | --- | --- |
+| Reads `/etc/opentelemetry/<language>/otel-config.yaml` without `OTEL_CONFIG_FILE` | ✓ ¹ | ✓ | ✓ | ✓ | ✓ |
+| `DASH0_DISABLE=true` turns instrumentation off | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `DASH0_AUTOMATIC_SERVICE_NAME=false` turns the derived `service.name` off | ✓ | — | ✓ | ✓ | ✓ |
+
+- ¹ .NET, Reads `/etc/opentelemetry/<language>/otel-config.yaml` without `OTEL_CONFIG_FILE`: Unless `OTEL_EXPERIMENTAL_FILE_BASED_CONFIGURATION_ENABLED` is set to anything other than `true`.
