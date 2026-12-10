@@ -36,6 +36,13 @@ test:
 fmt:
 	gofmt -w .
 
+# features regenerates the "Features by language" section of
+# packaging/common/README.md from packaging/common/features.yaml. make test
+# fails when the two disagree.
+.PHONY: features
+features:
+	go run ./cmd/feature-matrix
+
 .PHONY: lint
 lint:
 	@unformatted=$$(gofmt -l .); \

@@ -1,0 +1,107 @@
+# Copyright Dash0 Inc.
+# SPDX-License-Identifier: Apache-2.0
+#
+# What each language package does, with its shipped otel-config.yaml in effect
+# and OTEL_CONFIG_FILE unset. After editing, run `make features` to update the
+# table in packaging/common/README.md; `make test` fails until you do.
+#
+# A row is a name plus one of:
+#
+#   config: <path>[<entry>]   Each language is yes when its otel-config.yaml
+#                             has the entry, and no when it does not. Write a
+#                             language out only when its code changes that.
+#   all: <value>              The value for every language. Write a language
+#                             out only when it differs.
+#   (neither)                 Write every language out.
+#
+# A value is yes, no, unknown, or a short text. `notes` adds a sentence under
+# the table for one language.
+#
+# Values that do not come from config were checked by reading each
+# distribution's code at .NET v1.1.3, Java v0.3.0, Node.js 6.0.0, Python 0.4.1
+# and Ruby v0.2.1. When a distribution release changes one, update it here.
+
+groups:
+  - title: Trace sampling
+    features:
+      - name: Default sampler
+        dotnet: "`parent_based(always_on)`"
+        java: "`always_on`"
+        nodejs: "`parent_based(always_on)`"
+        python: "`always_on`"
+        ruby: "`parent_based(always_on)`"
+        notes:
+          java: The distribution also writes `always_on` into a configuration file that names no sampler, so removing it from the file changes nothing.
+          python: Only the file sets it, so a file that names no sampler gets `parent_based(always_on)`.
+
+      - name: Records spans when the incoming parent is not sampled
+        config: tracer_provider.sampler[always_on]
+
+  - title: Propagation
+    features:
+      - name: W3C `tracecontext` and `baggage`
+        config: propagator.composite[tracecontext]
+
+      - name: AWS X-Ray (`xray`)
+        config: propagator.composite[xray]
+
+  - title: Resource attributes
+    features:
+      - name: Host (`host.*`)
+        config: resource.detection/development.detectors[host]
+        notes:
+          ruby: The Ruby SDK has no host detector.
+
+      - name: Process (`process.*`)
+        config: resource.detection/development.detectors[process]
+        ruby: yes
+        notes:
+          ruby: The Ruby SDK adds process attributes to every resource, so there is no detector to list.
+
+      - name: Container (`container.id`)
+        config: resource.detection/development.detectors[container]
+        notes:
+          nodejs: The Node.js SDK cannot build its container detector from a configuration file.
+
+      - name: Kubernetes pod (`k8s.pod.uid`)
+        config: resource.detection/development.detectors[dash0_kubernetes]
+
+      - name: "`service.name` when none is set"
+        dotnet: Entry assembly name
+        java: unknown
+        nodejs: "`name` in the nearest `package.json`"
+        python: Installed package, `pyproject.toml` or script name
+        ruby: Rails or Rack application, or script name
+        notes:
+          java: Without a configuration file the agent tries the Spring application name, the jar manifest's `Implementation-Title` and the jar file name, but this is not verified with the file in effect.
+
+      - name: Distribution (`telemetry.distro.*`)
+        config: resource.detection/development.detectors[dash0_distribution]
+        dotnet: yes
+        java: yes
+
+      - name: Package (`dash0.package.*`)
+        all: yes
+
+  - title: Export
+    features:
+      - name: Traces, metrics and logs over OTLP/HTTP
+        config: logger_provider.processors.0.batch.exporter[otlp_http]
+
+      - name: "`OTEL_METRIC_EXPORT_INTERVAL` and `OTEL_METRIC_EXPORT_TIMEOUT`"
+        config: meter_provider.readers.0.periodic[interval]
+        ruby: yes
+
+  - title: Control
+    features:
+      - name: Reads `/etc/opentelemetry/<language>/otel-config.yaml` without `OTEL_CONFIG_FILE`
+        all: yes
+        notes:
+          dotnet: Unless `OTEL_EXPERIMENTAL_FILE_BASED_CONFIGURATION_ENABLED` is set to anything other than `true`.
+
+      - name: "`DASH0_DISABLE=true` turns instrumentation off"
+        all: yes
+
+      - name: "`DASH0_AUTOMATIC_SERVICE_NAME=false` turns the derived `service.name` off"
+        all: yes
+        java: no
