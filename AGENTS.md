@@ -76,3 +76,18 @@ Every package page, the language pages and the `injector`, `keyring` and
 `opentelemetry` ones, has an "Installed files" section, a table of every path
 the package installs, documentation and license files included, with what each
 one is for, and a "Dependencies" section, a table of the package's relations.
+
+## Feature matrix
+
+`docs/features.md` is generated from `docs/features.yaml`. Edit the YAML,
+never the Markdown, then run `make features`; `make test` fails while the two
+disagree. The header of `features.yaml` explains the format.
+
+The matrix is for the people working on this repository, not for users, so
+it stays out of `packaging/common/` and out of the website sync. A user-facing
+fact it records belongs on the language pages.
+
+A row tied to an `otel-config.yaml` entry follows the shipped files on its
+own. Every other value records what a distribution's code does, so when a
+distribution pin moves, check that release for changes to those rows, and
+update the versions listed in the header.
