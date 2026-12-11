@@ -8,11 +8,20 @@
 # A row is a name plus one of:
 #
 #   config: <path>[<entry>]   Each language is yes when its otel-config.yaml
-#                             has the entry, and no when it does not. Write a
+#                             has the entry, and no when it does not. Give a
+#                             list of entries when the row claims several
+#                             things: yes then needs every one of them. Write a
 #                             language out only when its code changes that.
+#                             Put it under `code` instead when the code decides
+#                             the value whatever the file says, even if the
+#                             shipped file gives the same value today.
 #   all: <value>              The value for every language. Write a language
 #                             out only when it differs.
 #   (neither)                 Write every language out.
+#
+# A path is dot-separated mapping keys and list items, and names a list item
+# by its index or by a key it has: tracer_provider.processors.batch is the
+# batch processor wherever it sits in the list.
 #
 # A value is yes, no, unknown, or a short text. `notes` adds a sentence under
 # the table for one language.
@@ -36,11 +45,15 @@ groups:
 
       - name: Records spans when the incoming parent is not sampled
         config: tracer_provider.sampler[always_on]
+        code:
+          java: yes
 
   - title: Propagation
     features:
       - name: W3C `tracecontext` and `baggage`
-        config: propagator.composite[tracecontext]
+        config:
+          - propagator.composite[tracecontext]
+          - propagator.composite[baggage]
 
       - name: AWS X-Ray (`xray`)
         config: propagator.composite[xray]
@@ -50,12 +63,14 @@ groups:
       - name: Host (`host.*`)
         config: resource.detection/development.detectors[host]
         notes:
+          python: The Python distribution does not add host attributes without a configuration file either, so the file leaves the detector out to keep the resource the same; add `host` to the file to get them.
           ruby: The Ruby SDK has no host detector.
 
       - name: Process (`process.*`)
         config: resource.detection/development.detectors[process]
         ruby: yes
         notes:
+          python: The Python distribution does not add process attributes without a configuration file either, so the file leaves the detector out to keep the resource the same; add `process` to the file to get them.
           ruby: The Ruby SDK adds process attributes to every resource, so there is no detector to list.
 
       - name: Container (`container.id`)
@@ -68,12 +83,12 @@ groups:
 
       - name: "`service.name` when none is set"
         dotnet: Entry assembly name
-        java: unknown
+        java: Spring application name, jar manifest `Implementation-Title`, or jar file name
         nodejs: "`name` in the nearest `package.json`"
         python: Installed package, `pyproject.toml` or script name
         ruby: Rails or Rack application, or script name
         notes:
-          java: Without a configuration file the agent tries the Spring application name, the jar manifest's `Implementation-Title` and the jar file name, but this is not verified with the file in effect.
+          java: The first of these that is set wins, from the `spring`, `manifest` and `jar` detectors the file lists; a `java -cp` launch with no Spring application name gets `unknown_service:java`.
 
       - name: Distribution (`telemetry.distro.*`)
         config: resource.detection/development.detectors[dash0_distribution]
@@ -86,11 +101,17 @@ groups:
   - title: Export
     features:
       - name: Traces, metrics and logs over OTLP/HTTP
-        config: logger_provider.processors.0.batch.exporter[otlp_http]
+        config:
+          - tracer_provider.processors.batch.exporter[otlp_http]
+          - meter_provider.readers.periodic.exporter[otlp_http]
+          - logger_provider.processors.batch.exporter[otlp_http]
 
       - name: "`OTEL_METRIC_EXPORT_INTERVAL` and `OTEL_METRIC_EXPORT_TIMEOUT`"
-        config: meter_provider.readers.0.periodic[interval]
-        ruby: yes
+        config:
+          - meter_provider.readers.periodic[interval]
+          - meter_provider.readers.periodic[timeout]
+        notes:
+          java: Write them in milliseconds, without a unit; a value such as `30s` makes the agent reject the whole file, and the JVM then runs without instrumentation.
 
   - title: Control
     features:
@@ -98,10 +119,14 @@ groups:
         all: yes
         notes:
           dotnet: Unless `OTEL_EXPERIMENTAL_FILE_BASED_CONFIGURATION_ENABLED` is set to anything other than `true`.
+          nodejs: On Node.js 18.19.0 or later, except 20.0.0 to 20.5.1; older versions ignore the file and configure themselves from the environment, so the tables do not apply to them.
 
       - name: "`DASH0_DISABLE=true` turns instrumentation off"
         all: yes
 
       - name: "`DASH0_AUTOMATIC_SERVICE_NAME=false` turns the derived `service.name` off"
         all: yes
+        dotnet: no
         java: no
+        notes:
+          dotnet: The SDK's own fallback still names the service after the entry assembly, so the flag only drops `service.version`.
