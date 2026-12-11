@@ -2,8 +2,9 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # What each language package does, with its shipped otel-config.yaml in effect
-# and OTEL_CONFIG_FILE unset. After editing, run `make features` to update the
-# table in packaging/common/README.md; `make test` fails until you do.
+# and OTEL_CONFIG_FILE unset. After editing, run `make features` to update
+# docs/features.md; `make test` fails until you do. Neither file is published:
+# keep them out of packaging/common, which the website and the packages read.
 #
 # A row is a name plus one of:
 #

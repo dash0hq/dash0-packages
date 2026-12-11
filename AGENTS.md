@@ -79,10 +79,13 @@ one is for, and a "Dependencies" section, a table of the package's relations.
 
 ## Feature matrix
 
-The "Features by language" section of `packaging/common/README.md` is
-generated from `packaging/common/features.yaml`. Edit the YAML, never the
-section, then run `make features`; `make test` fails while the two disagree.
-The header of `features.yaml` explains the format.
+`docs/features.md` is generated from `docs/features.yaml`. Edit the YAML,
+never the Markdown, then run `make features`; `make test` fails while the two
+disagree. The header of `features.yaml` explains the format.
+
+The matrix is for the people working on this repository, not for users, so
+it stays out of `packaging/common/` and out of the website sync. A user-facing
+fact it records belongs on the language pages.
 
 A row tied to an `otel-config.yaml` entry follows the shipped files on its
 own. Every other value records what a distribution's code does, so when a

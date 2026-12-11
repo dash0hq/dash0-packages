@@ -1,9 +1,10 @@
 // Copyright Dash0 Inc.
 // SPDX-License-Identifier: Apache-2.0
 
-// Package features reads packaging/common/features.yaml, the record of which
-// features each language package has, and renders it as the "Features by
-// language" section of packaging/common/README.md.
+// Package features reads docs/features.yaml, the record of which features
+// each language package has, and renders it as docs/features.md. Neither file
+// is published: the website sync copies only the READMEs under
+// packaging/common, and no package installs them.
 //
 // A row tied to an otel-config.yaml entry takes each language's value from
 // that language's shipped file, so only the languages whose code changes the
@@ -45,8 +46,8 @@ const (
 	ValueUnknown = "unknown"
 )
 
-// SectionHeading is the README heading whose section Render produces.
-const SectionHeading = "## Features by language"
+// Title is the top-level heading of the rendered document.
+const Title = "# Features by language"
 
 // File is the parsed features.yaml.
 type File struct {
@@ -307,14 +308,25 @@ func configValue(content []byte, entries []ConfigEntry) (string, error) {
 	return ValueYes, nil
 }
 
-// Render returns the "Features by language" README section, heading
-// included, ending in a blank line.
+// Render returns docs/features.md. Its links are relative to docs/.
 func (f *File) Render() string {
 	var b strings.Builder
-	b.WriteString(SectionHeading + "\n\n")
+	b.WriteString("<!-- Generated from docs/features.yaml by `make features`. Edit that file, not this one. -->\n\n")
+	b.WriteString(Title + "\n\n")
 	b.WriteString("The tables show what each language package does with its shipped `otel-config.yaml` in effect and no `OTEL_CONFIG_FILE` set.\n")
 	b.WriteString("Some features come from that file, and others from the Dash0 distribution or the upstream SDK, so editing the file does not turn every row off.\n")
-	b.WriteString("Each language page says which settings its file keeps or replaces.\n")
+	b.WriteString("Each language page says which settings its file keeps or replaces:")
+	for i, l := range Languages {
+		sep := ","
+		switch i {
+		case 0:
+			sep = ""
+		case len(Languages) - 1:
+			sep = " and"
+		}
+		b.WriteString(sep + " [" + l.Title + "](../packaging/common/" + l.ID + "/README.md)")
+	}
+	b.WriteString(".\n")
 	b.WriteString("\nIn the tables, ✓ means yes, — means no, and ? means not verified yet.\n")
 
 	for _, g := range f.Groups {
@@ -349,7 +361,6 @@ func (f *File) Render() string {
 			}
 		}
 	}
-	b.WriteString("\n")
 	return b.String()
 }
 
@@ -380,63 +391,6 @@ func superscript(n int) string {
 		b.WriteRune(superscriptDigits[d-'0'])
 	}
 	return b.String()
-}
-
-// Splice replaces the "Features by language" section of readme, from its
-// heading up to the next second-level heading or the end of the file, with
-// section. It fails when the README has no such section.
-func Splice(readme, section string) (string, error) {
-	lines := strings.SplitAfter(readme, "\n")
-	headings := headingLines(lines)
-	start := -1
-	for i, line := range lines {
-		if headings[i] && strings.TrimRight(line, "\r\n") == SectionHeading {
-			start = i
-			break
-		}
-	}
-	if start < 0 {
-		return "", fmt.Errorf("no %q heading", SectionHeading)
-	}
-	end := len(lines)
-	for i := start + 1; i < len(lines); i++ {
-		if headings[i] && strings.HasPrefix(lines[i], "## ") {
-			end = i
-			break
-		}
-	}
-	tail := strings.Join(lines[end:], "")
-	if end == len(lines) {
-		section = strings.TrimRight(section, "\n") + "\n"
-	}
-	return strings.Join(lines[:start], "") + section + tail, nil
-}
-
-// headingLines marks the lines that are outside a fenced code block, and so
-// can be headings. A fence opens with three or more backticks or tildes,
-// indented by up to three spaces or nested in a list item, and closes with a
-// fence of the same character.
-func headingLines(lines []string) []bool {
-	outside := make([]bool, len(lines))
-	fence := ""
-	for i, line := range lines {
-		trimmed := strings.TrimLeft(line, " \t")
-		marker := ""
-		for _, m := range []string{"```", "~~~"} {
-			if strings.HasPrefix(trimmed, m) {
-				marker = m
-			}
-		}
-		switch {
-		case fence == "" && marker != "":
-			fence = marker
-		case fence != "" && marker == fence:
-			fence = ""
-		case fence == "":
-			outside[i] = true
-		}
-	}
-	return outside
 }
 
 // HasConfigEntry reports whether the otel-config.yaml content declares the
