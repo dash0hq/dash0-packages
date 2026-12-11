@@ -11,66 +11,6 @@ import (
 	"testing"
 )
 
-func TestSpliceReplacesOnlyTheSection(t *testing.T) {
-	readme := "# Title\n\n## Before\n\ntext\n\n## Features by language\n\nold\n\n### Sub\n\n```sh\n## not a heading\n```\n\n## After\n\nkept\n"
-	got, err := Splice(readme, "## Features by language\n\nnew\n\n")
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := "# Title\n\n## Before\n\ntext\n\n## Features by language\n\nnew\n\n## After\n\nkept\n"
-	if got != want {
-		t.Errorf("got:\n%s\nwant:\n%s", got, want)
-	}
-}
-
-func TestSpliceAtTheEndOfTheFile(t *testing.T) {
-	got, err := Splice("# Title\n\n## Features by language\n\nold\n", "## Features by language\n\nnew\n\n")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if want := "# Title\n\n## Features by language\n\nnew\n"; got != want {
-		t.Errorf("got %q, want %q", got, want)
-	}
-}
-
-func TestSpliceSkipsIndentedAndTildeFences(t *testing.T) {
-	readme := "## Features by language\n\nold\n\n- item\n\n  ```sh\n## not a heading\n  ```\n\n~~~\n## not one either\n~~~\n\n## After\n"
-	got, err := Splice(readme, "## Features by language\n\nnew\n\n")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if want := "## Features by language\n\nnew\n\n## After\n"; got != want {
-		t.Errorf("got %q, want %q", got, want)
-	}
-}
-
-func TestSpliceIgnoresTheHeadingInsideAFence(t *testing.T) {
-	readme := "```\n## Features by language\n```\n\n## Features by language\n\nold\n"
-	got, err := Splice(readme, "## Features by language\n\nnew\n\n")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if want := "```\n## Features by language\n```\n\n## Features by language\n\nnew\n"; got != want {
-		t.Errorf("got %q, want %q", got, want)
-	}
-}
-
-func TestSpliceWithCRLFLineEndings(t *testing.T) {
-	got, err := Splice("# Title\r\n\r\n## Features by language\r\n\r\nold\r\n\r\n## After\r\n", "## Features by language\n\nnew\n\n")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if want := "# Title\r\n\r\n## Features by language\n\nnew\n\n## After\r\n"; got != want {
-		t.Errorf("got %q, want %q", got, want)
-	}
-}
-
-func TestSpliceWithoutTheSection(t *testing.T) {
-	if _, err := Splice("# Title\n", "x"); err == nil {
-		t.Error("expected an error for a README without the section")
-	}
-}
-
 func TestHasConfigEntry(t *testing.T) {
 	config := []byte(`
 propagator:
@@ -227,6 +167,24 @@ func TestRenderEscapesPipes(t *testing.T) {
 	}
 	if out := f.Render(); !strings.Contains(out, "| A \\| B | `x \\| y` |") {
 		t.Errorf("pipes not escaped:\n%s", out)
+	}
+}
+
+func TestRenderLinksEveryLanguagePage(t *testing.T) {
+	f, err := load(t, "groups:\n  - title: G\n    features:\n      - name: F\n        all: yes\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := f.Render()
+	if !strings.HasPrefix(out, "<!-- Generated from docs/features.yaml") {
+		t.Errorf("no generated-file comment at the top:\n%s", out)
+	}
+	if !strings.Contains(out, ": [.NET](../packaging/common/dotnet/README.md), [Java](../packaging/common/java/README.md), "+
+		"[Node.js](../packaging/common/nodejs/README.md), [Python](../packaging/common/python/README.md) and [Ruby](../packaging/common/ruby/README.md).\n") {
+		t.Errorf("language pages not linked as expected:\n%s", out)
+	}
+	if strings.HasSuffix(out, "\n\n") || !strings.HasSuffix(out, "\n") {
+		t.Errorf("the document should end in exactly one newline: %q", out[len(out)-10:])
 	}
 }
 

@@ -36,8 +36,7 @@ test:
 fmt:
 	gofmt -w .
 
-# features regenerates the "Features by language" section of
-# packaging/common/README.md from packaging/common/features.yaml. make test
+# features regenerates docs/features.md from docs/features.yaml. make test
 # fails when the two disagree.
 .PHONY: features
 features:

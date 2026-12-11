@@ -1,11 +1,10 @@
 // Copyright Dash0 Inc.
 // SPDX-License-Identifier: Apache-2.0
 
-// Command feature-matrix writes the "Features by language" section of
-// packaging/common/README.md from packaging/common/features.yaml.
+// Command feature-matrix writes docs/features.md from docs/features.yaml and
+// the otel-config.yaml files under packaging/common.
 //
-// Edit features.yaml, never the section itself: tests/ci fails when the
-// section and the file disagree.
+// Edit features.yaml, never features.md: tests/ci fails when the two disagree.
 //
 // Usage:
 //
@@ -24,28 +23,21 @@ import (
 func main() {
 	log.SetFlags(0)
 
-	commonDir := flag.String("common", "packaging/common", "The directory holding features.yaml, README.md and the language directories")
+	docsDir := flag.String("docs", "docs", "The directory holding features.yaml and features.md")
+	commonDir := flag.String("common", "packaging/common", "The directory holding the language directories and their otel-config.yaml")
 	flag.Parse()
 
-	featuresPath := filepath.Join(*commonDir, "features.yaml")
-	readmePath := filepath.Join(*commonDir, "README.md")
-	f, err := features.Load(featuresPath, features.FileConfigs(*commonDir))
+	f, err := features.Load(filepath.Join(*docsDir, "features.yaml"), features.FileConfigs(*commonDir))
 	if err != nil {
 		log.Fatalf("error: %v", err)
 	}
-	readme, err := os.ReadFile(readmePath)
-	if err != nil {
-		log.Fatalf("error: %v", err)
-	}
-	updated, err := features.Splice(string(readme), f.Render())
-	if err != nil {
-		log.Fatalf("error: %s: %v", readmePath, err)
-	}
-	if updated == string(readme) {
+	outPath := filepath.Join(*docsDir, "features.md")
+	rendered := f.Render()
+	if current, err := os.ReadFile(outPath); err == nil && string(current) == rendered {
 		return
 	}
-	if err := os.WriteFile(readmePath, []byte(updated), 0o644); err != nil {
+	if err := os.WriteFile(outPath, []byte(rendered), 0o644); err != nil {
 		log.Fatalf("error: %v", err)
 	}
-	log.Printf("updated %s", readmePath)
+	log.Printf("updated %s", outPath)
 }
