@@ -63,21 +63,27 @@ type Group struct {
 type Feature struct {
 	Name string
 	// Config, when set, fills in every language the row does not name:
-	// yes when that language's otel-config.yaml declares the entry, no when
-	// it does not.
-	Config *ConfigEntry
+	// yes when that language's otel-config.yaml declares every entry, no when
+	// it lacks any of them.
+	Config []ConfigEntry
 	// All, when set, is the value of every language the row does not name.
 	All string
 	// Values are the languages the row names, by language ID.
 	Values map[string]string
+	// Code are the languages whose value the distribution's code decides
+	// whatever the otel-config.yaml says. Unlike a value in Values, a value
+	// here may equal what the file gives.
+	Code map[string]bool
 	// Notes are shown under the table, by language ID.
 	Notes map[string]string
 }
 
 // ConfigEntry locates an entry in an otel-config.yaml file: Path is a
-// dot-separated list of mapping keys and list indexes, and Entry is a key of
+// dot-separated list of mapping keys and list items, and Entry is a key of
 // the mapping at Path, or of one of the mappings in the list at Path. It is
-// written as path[entry], for example propagator.composite[xray].
+// written as path[entry], for example propagator.composite[xray]. A list item
+// is named by its index, or by a key it has: readers.0 names the first
+// reader, and readers.periodic the first periodic one.
 type ConfigEntry struct {
 	Path  string
 	Entry string
@@ -87,26 +93,48 @@ func (e ConfigEntry) String() string { return e.Path + "[" + e.Entry + "]" }
 
 var configSyntax = regexp.MustCompile(`^([^\[\]\s]+)\[([^\[\]\s]+)\]$`)
 
-// UnmarshalYAML reads a row: name, then optionally config, all and notes, and
-// one key per language.
+// UnmarshalYAML reads a row: name, then optionally config, all, code and
+// notes, and one key per language.
 func (f *Feature) UnmarshalYAML(n *yaml.Node) error {
 	if n.Kind != yaml.MappingNode {
 		return fmt.Errorf("line %d: a feature must be a mapping", n.Line)
 	}
 	f.Values = map[string]string{}
+	f.Code = map[string]bool{}
+	seen := map[string]bool{}
 	for i := 0; i+1 < len(n.Content); i += 2 {
 		key, val := n.Content[i].Value, n.Content[i+1]
+		if seen[key] {
+			return fmt.Errorf("line %d: key %q written twice", n.Content[i].Line, key)
+		}
+		seen[key] = true
 		switch {
 		case key == "name":
 			f.Name = val.Value
 		case key == "all":
 			f.All = val.Value
 		case key == "config":
-			m := configSyntax.FindStringSubmatch(val.Value)
-			if m == nil {
-				return fmt.Errorf("line %d: config %q is not written as path[entry]", val.Line, val.Value)
+			entries, err := parseConfig(val)
+			if err != nil {
+				return err
 			}
-			f.Config = &ConfigEntry{Path: m[1], Entry: m[2]}
+			f.Config = entries
+		case key == "code":
+			var code map[string]string
+			if err := val.Decode(&code); err != nil {
+				return err
+			}
+			for id, v := range code {
+				if !isLanguage(id) {
+					return fmt.Errorf("line %d: code for unknown language %q", val.Line, id)
+				}
+				if seen[id] {
+					return fmt.Errorf("line %d: %s written both on its own and under code", val.Line, id)
+				}
+				seen[id] = true
+				f.Values[id] = v
+				f.Code[id] = true
+			}
 		case key == "notes":
 			if err := val.Decode(&f.Notes); err != nil {
 				return err
@@ -121,6 +149,29 @@ func (f *Feature) UnmarshalYAML(n *yaml.Node) error {
 		}
 	}
 	return nil
+}
+
+// parseConfig reads config as one path[entry] or a list of them.
+func parseConfig(val *yaml.Node) ([]ConfigEntry, error) {
+	var items []*yaml.Node
+	switch val.Kind {
+	case yaml.ScalarNode:
+		items = []*yaml.Node{val}
+	case yaml.SequenceNode:
+		items = val.Content
+	}
+	if len(items) == 0 {
+		return nil, fmt.Errorf("line %d: config must be a path[entry] or a list of them", val.Line)
+	}
+	var entries []ConfigEntry
+	for _, item := range items {
+		m := configSyntax.FindStringSubmatch(item.Value)
+		if item.Kind != yaml.ScalarNode || m == nil {
+			return nil, fmt.Errorf("line %d: config %q is not written as path[entry]", item.Line, item.Value)
+		}
+		entries = append(entries, ConfigEntry{Path: m[1], Entry: m[2]})
+	}
+	return entries, nil
 }
 
 func isLanguage(id string) bool {
@@ -159,6 +210,20 @@ func Load(path string, configs ConfigReader) (*File, error) {
 // resolve fills in the languages a row does not name, and checks the rows.
 func (f *File) resolve(configs ConfigReader) error {
 	var errs []error
+	// Each file is read once, so a broken one is reported once, alongside the
+	// problems in the rows.
+	contents := map[string][]byte{}
+	for _, l := range Languages {
+		content, err := configs(l.ID)
+		if err == nil {
+			err = yaml.Unmarshal(content, &yaml.Node{})
+		}
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s/otel-config.yaml: %w", l.ID, err))
+			continue
+		}
+		contents[l.ID] = content
+	}
 	names := map[string]bool{}
 	for gi := range f.Groups {
 		g := &f.Groups[gi]
@@ -178,6 +243,9 @@ func (f *File) resolve(configs ConfigReader) error {
 			if feat.Config != nil && feat.All != "" {
 				errs = append(errs, fmt.Errorf("%s: set config or all, not both", feat.Name))
 			}
+			if len(feat.Code) > 0 && feat.Config == nil {
+				errs = append(errs, fmt.Errorf("%s: code applies only to a config row", feat.Name))
+			}
 			for id := range feat.Notes {
 				if !isLanguage(id) {
 					errs = append(errs, fmt.Errorf("%s: note for unknown language %q", feat.Name, id))
@@ -187,20 +255,18 @@ func (f *File) resolve(configs ConfigReader) error {
 				written, ok := feat.Values[l.ID]
 				switch {
 				case feat.Config != nil:
-					content, err := configs(l.ID)
+					content, readable := contents[l.ID]
+					if !readable {
+						continue
+					}
+					fromConfig, err := configValue(content, feat.Config)
 					if err != nil {
-						return err
+						errs = append(errs, fmt.Errorf("%s/otel-config.yaml: %w", l.ID, err))
+						continue
 					}
-					declared, err := HasConfigEntry(content, *feat.Config)
-					if err != nil {
-						return fmt.Errorf("%s/otel-config.yaml: %w", l.ID, err)
-					}
-					fromConfig := ValueNo
-					if declared {
-						fromConfig = ValueYes
-					}
-					if ok && written == fromConfig {
-						errs = append(errs, fmt.Errorf("%s, %s: %q is what the config file already gives; remove the line",
+					if ok && written == fromConfig && !feat.Code[l.ID] {
+						errs = append(errs, fmt.Errorf("%s, %s: %q is what the config file already gives; remove the line, "+
+							"or move it under code if the distribution's code decides it",
 							feat.Name, l.ID, written))
 					}
 					if !ok {
@@ -224,6 +290,21 @@ func (f *File) resolve(configs ConfigReader) error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// configValue is yes when the otel-config.yaml content declares every entry,
+// and no otherwise.
+func configValue(content []byte, entries []ConfigEntry) (string, error) {
+	for _, e := range entries {
+		declared, err := HasConfigEntry(content, e)
+		if err != nil {
+			return "", err
+		}
+		if !declared {
+			return ValueNo, nil
+		}
+	}
+	return ValueYes, nil
 }
 
 // Render returns the "Features by language" README section, heading
@@ -250,7 +331,7 @@ func (f *File) Render() string {
 
 		var notes []string
 		for _, feat := range g.Features {
-			b.WriteString("| " + feat.Name + " |")
+			b.WriteString("| " + escapeCell(feat.Name) + " |")
 			for _, l := range Languages {
 				text := renderValue(feat.Values[l.ID])
 				if note := feat.Notes[l.ID]; note != "" {
@@ -281,8 +362,14 @@ func renderValue(v string) string {
 	case ValueUnknown:
 		return "?"
 	default:
-		return v
+		return escapeCell(v)
 	}
+}
+
+// escapeCell escapes the pipes that would otherwise end a table cell. GitHub
+// needs the escape inside code spans too.
+func escapeCell(s string) string {
+	return strings.ReplaceAll(s, "|", `\|`)
 }
 
 var superscriptDigits = []rune("⁰¹²³⁴⁵⁶⁷⁸⁹")
@@ -300,9 +387,10 @@ func superscript(n int) string {
 // section. It fails when the README has no such section.
 func Splice(readme, section string) (string, error) {
 	lines := strings.SplitAfter(readme, "\n")
+	headings := headingLines(lines)
 	start := -1
 	for i, line := range lines {
-		if strings.TrimRight(line, "\n") == SectionHeading {
+		if headings[i] && strings.TrimRight(line, "\r\n") == SectionHeading {
 			start = i
 			break
 		}
@@ -311,12 +399,8 @@ func Splice(readme, section string) (string, error) {
 		return "", fmt.Errorf("no %q heading", SectionHeading)
 	}
 	end := len(lines)
-	inFence := false
 	for i := start + 1; i < len(lines); i++ {
-		if strings.HasPrefix(lines[i], "```") {
-			inFence = !inFence
-		}
-		if !inFence && strings.HasPrefix(lines[i], "## ") {
+		if headings[i] && strings.HasPrefix(lines[i], "## ") {
 			end = i
 			break
 		}
@@ -326,6 +410,33 @@ func Splice(readme, section string) (string, error) {
 		section = strings.TrimRight(section, "\n") + "\n"
 	}
 	return strings.Join(lines[:start], "") + section + tail, nil
+}
+
+// headingLines marks the lines that are outside a fenced code block, and so
+// can be headings. A fence opens with three or more backticks or tildes,
+// indented by up to three spaces or nested in a list item, and closes with a
+// fence of the same character.
+func headingLines(lines []string) []bool {
+	outside := make([]bool, len(lines))
+	fence := ""
+	for i, line := range lines {
+		trimmed := strings.TrimLeft(line, " \t")
+		marker := ""
+		for _, m := range []string{"```", "~~~"} {
+			if strings.HasPrefix(trimmed, m) {
+				marker = m
+			}
+		}
+		switch {
+		case fence == "" && marker != "":
+			fence = marker
+		case fence != "" && marker == fence:
+			fence = ""
+		case fence == "":
+			outside[i] = true
+		}
+	}
+	return outside
 }
 
 // HasConfigEntry reports whether the otel-config.yaml content declares the
@@ -368,8 +479,20 @@ func child(n *yaml.Node, seg string) *yaml.Node {
 			}
 		}
 	case yaml.SequenceNode:
-		if i, err := strconv.Atoi(seg); err == nil && i >= 0 && i < len(n.Content) {
-			return n.Content[i]
+		if i, err := strconv.Atoi(seg); err == nil {
+			if i >= 0 && i < len(n.Content) {
+				return n.Content[i]
+			}
+			return nil
+		}
+		// A name picks the first item of the list that is a mapping with that
+		// key, so processors.batch finds the batch processor wherever it is.
+		for _, item := range n.Content {
+			if item.Kind == yaml.MappingNode {
+				if v := child(item, seg); v != nil {
+					return v
+				}
+			}
 		}
 	}
 	return nil
