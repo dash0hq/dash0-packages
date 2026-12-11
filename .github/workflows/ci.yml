@@ -441,12 +441,17 @@ jobs:
       contents: read
       actions: read
       checks: read
+    env:
+      DASH0_AUTH_TOKEN: ${{ secrets.DASH0_AUTH_TOKEN }}
     steps:
+      # Without the token, as on a repository that has not set it up, skip
+      # the export instead of failing the run.
       - name: Export workflow trace to Dash0
+        if: env.DASH0_AUTH_TOKEN != ''
         uses: dash0hq/otel-cicd-action@4826b79d63662fa91657272e7711420cb6aea543 # v4.2.0
         with:
           otlpEndpoint: grpc://ingress.eu-west-1.aws.dash0.com:4317
-          otlpHeaders: ${{ secrets.DASH0_PRODUCTION_OTLP_HEADERS }}
+          otlpHeaders: Authorization=Bearer ${{ env.DASH0_AUTH_TOKEN }},Dash0-Dataset=system-packages
           githubToken: ${{ secrets.GITHUB_TOKEN }}
           extraAttributes: >-
             service.instance.id=dash0hq/dash0-packages/ci-cd,
