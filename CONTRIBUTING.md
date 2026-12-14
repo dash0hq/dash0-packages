@@ -503,6 +503,3 @@ tested with. One gem has a native extension, `google-protobuf`, and its glibc
 variant ships it prebuilt for every supported Ruby minor version, so the
 package works across Ruby versions but is built per architecture. No native
 code is compiled when building the package.
-
-`bigdecimal` is left out. `google-protobuf` declares it, but its prebuilt
-variants never load it.
