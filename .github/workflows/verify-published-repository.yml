@@ -36,11 +36,14 @@ env:
 jobs:
   # The matrices below read their images from this file, pinned by digest, so
   # every publish is verified on the same images until Renovate moves a pin.
+  # This job also makes the key the refusal steps hand the package manager in
+  # place of the published one.
   images:
     runs-on: ubuntu-24.04
     outputs:
       apt: ${{ steps.read.outputs.apt }}
       rpm: ${{ steps.read.outputs.rpm }}
+      wrong-key: ${{ steps.wrong-key.outputs.key }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -60,6 +63,19 @@ jobs:
             fi
             echo "$job=$images" >> "$GITHUB_OUTPUT"
           done
+
+      - name: Make a key the repository is not signed with
+        id: wrong-key
+        run: |
+          set -euo pipefail
+          export GNUPGHOME="${RUNNER_TEMP}/wrong-key"
+          mkdir -m 700 "$GNUPGHOME"
+          gpg --batch --quiet --passphrase "" --quick-generate-key "Wrong Key <wrong@invalid>" rsa2048 sign never
+          {
+            echo "key<<END-OF-WRONG-KEY"
+            gpg --export --armor
+            echo "END-OF-WRONG-KEY"
+          } >> "$GITHUB_OUTPUT"
 
   apt:
     needs: images
@@ -141,14 +157,16 @@ jobs:
           '
 
       - name: Refuse to pass if an unsigned repository would also have worked
+        env:
+          WRONG_KEY: ${{ needs.images.outputs.wrong-key }}
         run: |
           set -euo pipefail
-          out=$(docker run --rm -e BASE="${REPO_BASE_URL}" "${IMAGE}" bash -euo pipefail -c '
+          printf "%s\n" "${WRONG_KEY}" > "${RUNNER_TEMP}/wrong.asc"
+          out=$(docker run --rm -v "${RUNNER_TEMP}/wrong.asc:/usr/share/keyrings/wrong.asc:ro" \
+            -e BASE="${REPO_BASE_URL}" "${IMAGE}" bash -euo pipefail -c '
             export DEBIAN_FRONTEND=noninteractive
-            apt-get update -qq && apt-get install -y -qq curl gnupg ca-certificates >/dev/null
-            gpg --batch --quiet --passphrase "" --quick-generate-key "Wrong Key <wrong@invalid>" rsa2048 sign never
-            gpg --export > /usr/share/keyrings/wrong.gpg
-            echo "deb [signed-by=/usr/share/keyrings/wrong.gpg] $BASE/apt stable main" \
+            apt-get update -qq && apt-get install -y -qq ca-certificates >/dev/null
+            echo "deb [signed-by=/usr/share/keyrings/wrong.asc] $BASE/apt stable main" \
               > /etc/apt/sources.list.d/dash0.list
             rm -f /etc/apt/sources.list /etc/apt/sources.list.d/*.sources
             echo SETUP-OK
@@ -255,13 +273,14 @@ jobs:
           '
 
       - name: Refuse to pass if an unsigned repository would also have worked
+        env:
+          WRONG_KEY: ${{ needs.images.outputs.wrong-key }}
         run: |
           set -euo pipefail
-          out=$(docker run --rm -e BASE="${REPO_BASE_URL}" "${IMAGE}" bash -euo pipefail -c '
-            dnf install -y -q --allowerasing gnupg2 >/dev/null
-            mkdir -p /etc/pki/rpm-gpg
-            gpg --batch --quiet --passphrase "" --quick-generate-key "Wrong Key <wrong@invalid>" rsa2048 sign never
-            gpg --export --armor > /etc/pki/rpm-gpg/RPM-GPG-KEY-wrong
+          printf "%s\n" "${WRONG_KEY}" > "${RUNNER_TEMP}/RPM-GPG-KEY-wrong"
+          out=$(docker run --rm -v "${RUNNER_TEMP}/RPM-GPG-KEY-wrong:/etc/pki/rpm-gpg/RPM-GPG-KEY-wrong:ro" \
+            -e BASE="${REPO_BASE_URL}" "${IMAGE}" bash -euo pipefail -c '
+            command -v gpg >/dev/null || dnf install -y -q gnupg2 >/dev/null
 
             cat > /etc/yum.repos.d/dash0.repo <<EOF
           [dash0]

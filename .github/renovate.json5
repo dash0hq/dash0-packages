@@ -113,7 +113,7 @@
       // pull request and its own CI run -- including the end-to-end suites,
       // which are the only thing that proves the new distribution still works
       // under the injector.
-      matchFileNames: ["packaging/common/**"],
+      matchFileNames: ["packaging/common/**", "!packaging/common/images/**"],
       groupName: null,
       commitMessagePrefix: "deps(packaging):",
       addLabels: ["distribution"],
@@ -124,9 +124,13 @@
       // The verification images ship nothing, so they are not distribution
       // pins. They still wait for approval: a new digest changes what the next
       // publish is verified on.
+      // The distribution rule above excludes this directory, so this rule
+      // carries its own approval and the pull requests get only this label.
       matchFileNames: ["packaging/common/images/**"],
+      groupName: null,
       commitMessagePrefix: "deps(images):",
       addLabels: ["images"],
+      dependencyDashboardApproval: true,
       dependencyDashboardCategory: "Images the published repository is verified on",
     },
     {
