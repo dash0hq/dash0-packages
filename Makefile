@@ -36,6 +36,12 @@ test:
 fmt:
 	gofmt -w .
 
+# features regenerates docs/features.md from docs/features.yaml. make test
+# fails when the two disagree.
+.PHONY: features
+features:
+	go run ./cmd/feature-matrix
+
 .PHONY: lint
 lint:
 	@unformatted=$$(gofmt -l .); \
