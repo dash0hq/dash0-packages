@@ -171,6 +171,9 @@ A configuration file of your own has to carry the same interpolations to keep th
 #### Unsupported environment variables
 
 - Every other `OTEL_` variable, such as `OTEL_METRIC_EXPORT_INTERVAL`, unless the file interpolates it.
+- `OTEL_TRACES_SAMPLER` and `OTEL_TRACES_SAMPLER_ARG`.
+  The file declares no sampler, so the distribution sets `always_on`, and every span is recorded even when an incoming `traceparent` is not sampled.
+  Add a `tracer_provider.sampler` to change it.
 - `OTEL_PROPAGATORS`.
   Edit the file's `propagator` list instead.
 - `OTEL_SDK_DISABLED`.
@@ -245,8 +248,8 @@ Edits to `ruby.conf` itself are replaced on upgrade.
 
 ## Versioning
 
-The package version is the version of the bundled distribution, followed by a packaging revision: `0.2.1-1` is the first package built from distribution 0.2.1, `0.2.1-2` a later package built from the same distribution.
-On RPM distributions the revision is the `Release` field, so `rpm -q` shows `0.2.1-1` as version `0.2.1`, release `1`.
+The package version is the version of the bundled distribution, followed by a packaging revision: `0.3.0-1` is the first package built from distribution 0.3.0, `0.3.0-2` a later package built from the same distribution.
+On RPM distributions the revision is the `Release` field, so `rpm -q` shows `0.3.0-1` as version `0.3.0`, release `1`.
 
 ## Reverting to the upstream package
 
