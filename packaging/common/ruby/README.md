@@ -167,10 +167,11 @@ A configuration file of your own has to carry the same interpolations to keep th
 `OTEL_SERVICE_NAME` and `DASH0_AUTOMATIC_SERVICE_NAME` keep working through the `dash0_service_name` detector the file lists.
 `DASH0_OTEL_COLLECTOR_BASE_URL` keeps working as the default for `OTEL_EXPORTER_OTLP_ENDPOINT`.
 `DASH0_DISABLE` applies in either mode.
+`OTEL_METRIC_EXPORT_INTERVAL` and `OTEL_METRIC_EXPORT_TIMEOUT` keep working too: the file sets no `interval` or `timeout`, and the metric reader then reads them from the environment.
 
 #### Unsupported environment variables
 
-- Every other `OTEL_` variable, such as `OTEL_METRIC_EXPORT_INTERVAL`, unless the file interpolates it.
+- Every other `OTEL_` variable, unless the file interpolates it.
 - `OTEL_PROPAGATORS`.
   Edit the file's `propagator` list instead.
 - `OTEL_SDK_DISABLED`.

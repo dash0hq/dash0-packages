@@ -64,14 +64,14 @@ groups:
       - name: Host (`host.*`)
         config: resource.detection/development.detectors[host]
         notes:
-          python: The Python distribution does not add host attributes without a configuration file either, so the file leaves the detector out to keep the resource the same; add `host` to the file to get them.
+          python: The Python distribution does not add host attributes without a configuration file either, so the file leaves the detector out; add `host` to the file to get them.
           ruby: The Ruby SDK has no host detector.
 
       - name: Process (`process.*`)
         config: resource.detection/development.detectors[process]
         ruby: yes
         notes:
-          python: The Python distribution does not add process attributes without a configuration file either, so the file leaves the detector out to keep the resource the same; add `process` to the file to get them.
+          python: The Python distribution does not add process attributes without a configuration file either, so the file leaves the detector out; add `process` to the file to get them. With the file in effect, the resource also lacks `telemetry.auto.version`, which the distribution sets without one.
           ruby: The Ruby SDK adds process attributes to every resource, so there is no detector to list.
 
       - name: Container (`container.id`)
@@ -89,7 +89,7 @@ groups:
         python: Installed package, `pyproject.toml` or script name
         ruby: Rails or Rack application, or script name
         notes:
-          java: The first of these that is set wins, from the `spring`, `manifest` and `jar` detectors the file lists; a `java -cp` launch with no Spring application name gets `unknown_service:java`.
+          java: The Spring application name beats the manifest, and the manifest beats the jar file name, from the `spring`, `manifest` and `jar` detectors the file lists; a `java -cp` launch with no Spring application name gets `unknown_service:java`.
 
       - name: Distribution (`telemetry.distro.*`)
         config: resource.detection/development.detectors[dash0_distribution]
@@ -111,8 +111,13 @@ groups:
         config:
           - meter_provider.readers.periodic[interval]
           - meter_provider.readers.periodic[timeout]
+        code:
+          ruby: yes
         notes:
+          dotnet: Write them in milliseconds, without a unit; a value such as `30s`, or an empty value, makes the whole file fail to load.
           java: Write them in milliseconds, without a unit; a value such as `30s` makes the agent reject the whole file, and the JVM then runs without instrumentation.
+          nodejs: Write them in milliseconds, without a unit; a value such as `30s`, or an interval below 30000 with no timeout set, makes the SDK start as a no-op.
+          ruby: The file does not set them, so the metric reader falls back to reading them from the environment.
 
   - title: Control
     features:
@@ -122,8 +127,10 @@ groups:
           dotnet: Unless `OTEL_EXPERIMENTAL_FILE_BASED_CONFIGURATION_ENABLED` is set to anything other than `true`.
           nodejs: On Node.js 18.19.0 or later, except 20.0.0 to 20.5.1; older versions ignore the file and configure themselves from the environment, so the tables do not apply to them.
 
-      - name: "`DASH0_DISABLE=true` turns instrumentation off"
+      - name: "`DASH0_DISABLE=true` turns telemetry off"
         all: yes
+        notes:
+          java: The agent stays attached and keeps instrumenting; only the SDK becomes a no-op.
 
       - name: "`DASH0_AUTOMATIC_SERVICE_NAME=false` turns the derived `service.name` off"
         all: yes
@@ -131,3 +138,4 @@ groups:
         java: no
         notes:
           dotnet: The SDK's own fallback still names the service after the entry assembly, so the flag only drops `service.version`.
+          java: The Java distribution does not read the variable; remove the `spring`, `manifest` and `jar` detectors from the file instead.
