@@ -30,6 +30,8 @@ const (
 	containerOpener          = "bash -euo pipefail -c '"
 	workDirectory            = "mktemp -d"
 	arrivingList             = "TRUSTED_FPRS"
+	extractedList            = "published.fpr"
+	matrixImage              = "stand-in-for-the-image-the-matrix-supplies"
 )
 
 var (
@@ -300,6 +302,18 @@ func TestVerifyWorkflowTakesTheFingerprintFromTheCommittedFileAndNotFromItsCalle
 	sort.Strings(jobs)
 
 	for _, name := range jobs {
+		// A job that never reaches the published repository, such as the one
+		// reading the pinned images, has nothing to compare.
+		reaches := false
+		for _, step := range workflow.Jobs[name].Steps {
+			if strings.Contains(step.Run, "REPO_BASE_URL") {
+				reaches = true
+			}
+		}
+		if !reaches {
+			continue
+		}
+
 		readers := 0
 		for _, step := range workflow.Jobs[name].Steps {
 			if !strings.Contains(step.Run, trustedFingerprintScript) {
@@ -359,8 +373,8 @@ func TestPublishWorkflowHandsTheVerifyWorkflowNoFingerprint(t *testing.T) {
 
 func TestVerifyWorkflowRefusesAPublishedCertificateTheCommittedFileDoesNotName(t *testing.T) {
 	bodies := map[string]string{
-		"rpm": trustStepBody(t, "rpm"),
-		"apt": aptComparisonFragment(t),
+		"apt": comparisonFragment(t, "apt"),
+		"rpm": comparisonFragment(t, "rpm"),
 	}
 
 	trusted := "8C3CC81A3D0762F690E85BC37BDF8B3C41E4A849"
@@ -372,7 +386,6 @@ func TestVerifyWorkflowRefusesAPublishedCertificateTheCommittedFileDoesNotName(t
 		exit      int
 		published []publishedCertificate
 		accepted  bool
-		only      string
 	}{
 		"the published certificate is the one the committed file names": {
 			printed: trusted + "\n", published: []publishedCertificate{{primary: trusted}}, accepted: true,
@@ -402,7 +415,7 @@ func TestVerifyWorkflowRefusesAPublishedCertificateTheCommittedFileDoesNotName(t
 			printed: "\n" + other + "\n", published: []publishedCertificate{{primary: trusted}}, accepted: false,
 		},
 		"the committed file was refused": {
-			printed: "", exit: 1, published: []publishedCertificate{{primary: trusted}}, accepted: false, only: "rpm",
+			printed: "", exit: 1, published: []publishedCertificate{{primary: trusted}}, accepted: false,
 		},
 		"the published key file carries no certificate": {
 			printed: trusted + "\n", published: nil, accepted: false,
@@ -410,9 +423,6 @@ func TestVerifyWorkflowRefusesAPublishedCertificateTheCommittedFileDoesNotName(t
 	} {
 		t.Run(name, func(t *testing.T) {
 			for _, job := range []string{"apt", "rpm"} {
-				if trial.only != "" && trial.only != job {
-					continue
-				}
 				t.Run(job, func(t *testing.T) {
 					ran := trustStepOutcome(t, bodies[job], trial.printed, trial.exit, trial.published)
 					if trial.accepted && ran.status != 0 {
@@ -429,19 +439,29 @@ func TestVerifyWorkflowRefusesAPublishedCertificateTheCommittedFileDoesNotName(t
 	}
 }
 
-func TestAptJobCarriesTheCommittedFingerprintsIntoTheContainer(t *testing.T) {
+func TestEveryJobCarriesTheCommittedFingerprintsIntoTheContainer(t *testing.T) {
+	for _, job := range []string{"apt", "rpm"} {
+		t.Run(job, func(t *testing.T) {
+			jobCarriesTheCommittedFingerprintsIntoTheContainer(t, job)
+		})
+	}
+}
+
+func jobCarriesTheCommittedFingerprintsIntoTheContainer(t *testing.T, job string) {
+	t.Helper()
+
 	workflow := verifyWorkflow(t)
 
 	body := ""
-	for _, step := range workflow.Jobs["apt"].Steps {
+	for _, step := range workflow.Jobs[job].Steps {
 		if strings.Contains(step.Run, trustedFingerprintScript) {
 			body = step.Run
 			break
 		}
 	}
 	if body == "" {
-		t.Fatalf("no step of the apt job runs %s, so nothing carries what %s names into the container that compares against it",
-			trustedFingerprintScript, committedFingerprintFile)
+		t.Fatalf("no step of the %s job runs %s, so nothing carries what %s names into the container that compares against it",
+			job, trustedFingerprintScript, committedFingerprintFile)
 	}
 
 	trusted := "8C3CC81A3D0762F690E85BC37BDF8B3C41E4A849"
@@ -468,8 +488,8 @@ func TestAptJobCarriesTheCommittedFingerprintsIntoTheContainer(t *testing.T) {
 
 			if !trial.reaches {
 				if ran.status == 0 {
-					t.Errorf("the step exited 0 after %s refused, so the apt job would report green without the container ever having compared anything\noutput:\n%s",
-						trustedFingerprintScript, ran.output)
+					t.Errorf("the step exited 0 after %s refused, so the %s job would report green without the container ever having compared anything\noutput:\n%s",
+						job, trustedFingerprintScript, ran.output)
 				}
 				if ran.ranDocker {
 					t.Errorf("the container was started after %s refused, so what it compared against came from somewhere other than %s\ncarried:\n%s",
@@ -494,7 +514,7 @@ func TestAptJobCarriesTheCommittedFingerprintsIntoTheContainer(t *testing.T) {
 	}
 }
 
-func trustStepBody(t *testing.T, job string) string {
+func comparisonFragment(t *testing.T, job string) string {
 	t.Helper()
 
 	workflow := verifyWorkflow(t)
@@ -502,35 +522,12 @@ func trustStepBody(t *testing.T, job string) string {
 		if !strings.Contains(step.Run, trustedFingerprintScript) {
 			continue
 		}
-		if strings.Contains(step.Run, "${{") {
-			t.Fatalf("step %q of the %s job interpolates a workflow expression, which this test cannot evaluate, so what the body does on the runner is not what it does here\nrun:\n%s",
-				step.Name, job, step.Run)
-		}
-		if strings.Contains(step.Run, "docker ") {
-			continue
-		}
-		return step.Run
-	}
-
-	t.Fatalf("no step of the %s job runs %s outside a container, so nothing here executes the comparison that decides whether the published certificate is trusted",
-		job, trustedFingerprintScript)
-	return ""
-}
-
-func aptComparisonFragment(t *testing.T) string {
-	t.Helper()
-
-	workflow := verifyWorkflow(t)
-	for _, step := range workflow.Jobs["apt"].Steps {
-		if !strings.Contains(step.Run, trustedFingerprintScript) {
-			continue
-		}
 
 		start := strings.Index(step.Run, containerOpener)
 		end := strings.LastIndex(step.Run, "'")
 		if start < 0 || end <= start+len(containerOpener) {
-			t.Fatalf("step %q of the apt job does not hand a container a script delimited by %q, so this test cannot tell which of its lines the container runs\nrun:\n%s",
-				step.Name, containerOpener, step.Run)
+			t.Fatalf("step %q of the %s job does not hand a container a script delimited by %q, so this test cannot tell which of its lines the container runs\nrun:\n%s",
+				step.Name, job, containerOpener, step.Run)
 		}
 
 		lines := strings.Split(step.Run[start+len(containerOpener):end], "\n")
@@ -541,19 +538,29 @@ func aptComparisonFragment(t *testing.T) string {
 			for _, earlier := range lines[:i] {
 				for _, named := range []string{arrivingList, "trusted.fpr"} {
 					if strings.Contains(earlier, named) {
-						t.Fatalf("the container script of step %q of the apt job names %s at %q, above the %s this test cuts at, so that line decides something about the trusted list that this test never runs",
-							step.Name, named, strings.TrimSpace(earlier), workDirectory)
+						t.Fatalf("the container script of step %q of the %s job names %s at %q, above the %s this test cuts at, so that line decides something about the trusted list that this test never runs",
+							step.Name, job, named, strings.TrimSpace(earlier), workDirectory)
 					}
 				}
 			}
-			return strings.Join(lines[i:], "\n")
+			last := -1
+			for at, line := range lines {
+				if at > i && strings.Contains(line, extractedList) {
+					last = at
+				}
+			}
+			if last < 0 {
+				t.Fatalf("the container script of step %q of the %s job makes %s at %q and never reads %s below it, so this test cannot tell where its comparison ends",
+					step.Name, job, workDirectory, strings.TrimSpace(lines[i]), extractedList)
+			}
+			return strings.Join(lines[i:last+1], "\n")
 		}
-		t.Fatalf("the container script of step %q of the apt job never runs %s, which is where its comparison of the published keyring against %s begins",
-			step.Name, workDirectory, committedFingerprintFile)
+		t.Fatalf("the container script of step %q of the %s job never runs %s, which is where its comparison of the published keyring against %s begins",
+			step.Name, job, workDirectory, committedFingerprintFile)
 	}
 
-	t.Fatalf("no step of the apt job mentions %s, so nothing here executes the comparison that decides whether the published keyring is trusted",
-		trustedFingerprintScript)
+	t.Fatalf("no step of the %s job mentions %s, so nothing here executes the comparison that decides whether the published keyring is trusted",
+		job, trustedFingerprintScript)
 	return ""
 }
 
@@ -629,6 +636,7 @@ func trustStepOutcome(t *testing.T, body string, printed string, scriptExit int,
 		"TMPDIR=" + root,
 		"REPO_BASE_URL=https://packages.invalid",
 		"TRUSTED_FPRS=" + printed,
+		"IMAGE=" + matrixImage,
 	}
 	output, err := run.CombinedOutput()
 

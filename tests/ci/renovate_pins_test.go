@@ -19,6 +19,7 @@ import (
 // this repository does not own.
 var upstreamPinFiles = []string{
 	"packaging/common/dotnet/release.txt",
+	"packaging/common/images/verify-published.txt",
 	"packaging/common/injector/git-ref.txt",
 	"packaging/common/java/release.txt",
 	"packaging/common/nodejs/release.txt",
