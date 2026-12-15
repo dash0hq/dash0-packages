@@ -5,4 +5,4 @@
 # is the one pinned by its packaging/Gemfile.lock.
 #
 # renovate: datasource=github-tags depName=dash0hq/opentelemetry-ruby-distribution
-v0.2.1
+v0.3.0

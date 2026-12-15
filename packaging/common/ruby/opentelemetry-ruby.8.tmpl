@@ -141,6 +141,16 @@ does not apply while a configuration file is in effect; remove
 from the file's
 .B propagator
 list to turn X-Ray propagation off.
+.PP
+The shipped file declares no sampler, so the distribution sets
+.BR always_on :
+every span is recorded, even when an incoming
+.B traceparent
+is not sampled.
+.B OTEL_TRACES_SAMPLER
+does not apply while a configuration file is in effect; add a
+.B tracer_provider.sampler
+to the file to change it.
 .SH STARTUP CHECKS
 The distribution stands down, rather than failing, when it cannot safely
 instrument a process, and logs the reason to standard error. It stands down

@@ -29,14 +29,6 @@ const (
 	rubyEntryFile = "opentelemetry-auto-instrumentation.rb"
 )
 
-// rubyExcludedGems are left out of the bundled tree.
-//
-// google-protobuf declares bigdecimal as a runtime dependency, but its prebuilt
-// variants never load it, and bigdecimal itself only ships as source that
-// compiles a native extension. protocolbuffers/protobuf#28928 drops the
-// dependency; remove this once a release carrying it is pinned.
-var rubyExcludedGems = []string{"bigdecimal"}
-
 // rubyVersionAssignment matches the VERSION constant in the distribution's
 // version.rb.
 var rubyVersionAssignment = regexp.MustCompile(`(?m)^\s*VERSION\s*=\s*['"]([^'"]+)['"]`)
@@ -91,7 +83,6 @@ func rubyContents(cfg builder.Config) (files.Contents, func(), error) {
 	gems, err := fetch.RubyGems(ctx, fetch.RubyGemsOptions{
 		Lockfile: lockfile,
 		Arch:     cfg.Arch,
-		Exclude:  rubyExcludedGems,
 		DestDir:  treeDir,
 	})
 	if err != nil {

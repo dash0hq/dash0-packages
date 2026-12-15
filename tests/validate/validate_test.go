@@ -1475,13 +1475,6 @@ func assertRubyPayload(t *testing.T, deb *pkginspect.DebContents, pkg *pkginspec
 		}
 		assertELFArch(t, deb, object, pkg.Arch)
 	}
-
-	for _, f := range pkg.Files {
-		if strings.HasPrefix(f, gems+"bigdecimal-") {
-			t.Errorf("bigdecimal is bundled, but it is excluded: %s", f)
-			break
-		}
-	}
 }
 
 // assertELFArch checks a compiled object was resolved for the target, not the
